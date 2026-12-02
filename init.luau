@@ -786,7 +786,6 @@ return plugin.defineWindow(function(ctx)
         id = POPOVER,
         title = I18n:T("inbox"),
         render = function(v, _props)
-            local ids = routed()
             local current = Sessions:Routed()
             local h = hover.shown(hoverState)
             local q = query()
@@ -795,7 +794,6 @@ return plugin.defineWindow(function(ctx)
                 return view.render(v, {
                     I18n = I18n,
                     sections = sections,
-                    routed = ids,
                     now = System:Now(),
                     query = q,
                     filter = filter,

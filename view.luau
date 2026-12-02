@@ -3,9 +3,8 @@
 -- with 6 pt corners 2 pt around its rows, 4 pt row highlights, group titles as its list headers
 -- (12 pt, faint) on 28 pt rows, labels 12 pt in. Its groups are Catch up, Working and Recent, each row a
 -- session card that a click opens in its tab: the title (with the spinner while it works), then the
--- folder with the age, and for a blocked session what it waits for. The open session's card is
--- tinted as a selected row. Under the list, a hairline and the filter; beside it, while the pointer rests on a
--- card, a card with the session's context.
+-- folder with the age, and for a blocked session what it waits for. Under the list, a hairline and
+-- the filter; beside it, while the pointer rests on a card, a card with the session's context.
 
 local ui = require("@opencode/ui")
 local model = require("./model")
@@ -14,8 +13,6 @@ local reply = require("./reply")
 export type Env = {
     I18n: I18nService,
     sections: model.Sections,
-    -- The open session's id and its parent's, so a subagent's root reads as open too.
-    routed: { [string]: boolean },
     now: number,
     -- The filter's text, lowercased and trimmed.
     query: string,
@@ -319,8 +316,6 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
     local s = e.session
     local I18n = env.I18n
     local title = if s.title ~= "" then s.title else I18n:T("untitled")
-    -- The open session's card: Rune's selected-row tint, its text as any other card's.
-    local on = env.routed[s.id] == true
     local head: { ui.Node } = { ui.text(title, TITLE) }
     local m = mark(e)
     if m then
@@ -343,8 +338,6 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
     return ui.frame(with(CARD, {
         key = `row-{M.key(e)}`,
         label = rowLabel(env, e, title),
-        -- A fill, not `selected`: a selected-capable row draws no focus ring.
-        fill = if on then "surface-selected" else nil,
         press = "surface-press",
         onPress = v:Handler(function()
             env.open(e)
