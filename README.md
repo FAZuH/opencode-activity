@@ -18,15 +18,16 @@ The button is a normal Rune titlebar item, so Rune places it for the active layo
 - **Side tabs and Inbox**: a pill at the foot of the sidebar.
 - **Narrow windows**: Rune keeps titlebar items in the titlebar, whatever the layout.
 
-In every layout, **⌘L** opens and closes the inbox. The popover opens from the titlebar end even in
-side tabs and Inbox, where the pill itself sits in the sidebar. Run **Show or hide the inbox
-button** from the command palette to hide the pill; the shortcut keeps working.
+In every layout, **⌘L** opens and closes the inbox, and the popover opens beside the pill — in the
+titlebar or at the sidebar foot. Run **Show or hide the inbox button** from the command palette to
+hide the pill; the shortcut keeps working.
 
 ## What it shows
 
 - **Catch up**: sessions waiting on you (a question or a permission), longest waiting first, then
   sessions that finished or failed since you last looked. A dot sits before the age: blue, or red
-  for a failed run. The button's label shows how many sessions are waiting and working.
+  for a failed run. The inbox icon gets a dot while anything needs catching up, and the button's
+  label shows how many sessions are waiting and working.
 - **Working**: running sessions, with a spinner and how long the run has gone.
 - **Recent**: everything else, newest first.
 - **Filter** at the bottom narrows the list as you type.

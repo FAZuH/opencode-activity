@@ -77,6 +77,12 @@ return plugin.defineWindow(function(ctx)
     local Layout = ctx:GetService("Layout")
     local Dialog = ctx:GetService("Dialog")
     local Toast = ctx:GetService("Toast")
+    -- The native pill's element key, so the popover opens beside the button Rune drew, wherever
+    -- Rune put it (titlebar in Top tabs, sidebar footer in side tabs and Inbox).
+    local pillKey = `plugin-titlebar-{ctx.id}.{ITEM}`
+    -- Whether the pill shows. Plugins can't read the tab layout, so outside Top tabs it's hidden
+    -- from the palette; ⌘L still opens the inbox, beside an unseen anchor where it was.
+    local buttonHidden = Store:Value("buttonHidden", false)
 
     local changed = ctx:CreateSignal()
     local filter = ctx:CreateEditor()
@@ -454,10 +460,13 @@ return plugin.defineWindow(function(ctx)
             recompute(true)
             read()
         end
+        -- Anchor to the pill itself when it shows; the invisible box is only a fallback for
+        -- ⌘L while the pill is hidden (a dialog is open, or the command hid it).
+        local anchor = if buttonHidden:Get() or Dialog:AnyOpen() then TRIGGER else pillKey
         Popover:Toggle({
             id = POPOVER,
-            anchorKey = TRIGGER,
-            triggerKey = TRIGGER,
+            anchorKey = anchor,
+            triggerKey = anchor,
             side = "bottom",
             align = "end",
             gap = 6,
@@ -872,10 +881,6 @@ return plugin.defineWindow(function(ctx)
         end,
     })
 
-    -- Whether the titlebar button shows. Plugins can't read the tab layout, so outside Top tabs it's
-    -- hidden from the palette; ⌘L still opens the inbox, beside an unseen anchor where it was.
-    local buttonHidden = Store:Value("buttonHidden", false)
-
     ctx:AddCommand({
         id = "toggle",
         title = I18n:T("command.toggle"),
@@ -911,10 +916,12 @@ return plugin.defineWindow(function(ctx)
             if Dialog:AnyOpen() or buttonHidden:Get() then
                 return nil
             end
+            local needs = #sections.needs
             return {
-                label = I18n:T("pill.title", { count = #sections.needs, working = #sections.working }),
+                label = I18n:T("pill.title", { count = needs, working = #sections.working }),
                 title = I18n:T("inbox"),
-                icon = "inbox",
+                -- A dotted inbox icon while there's anything to catch up on.
+                icon = if needs > 0 then "inbox-dot" else "inbox",
             }
         end,
         run = toggle,
@@ -929,9 +936,8 @@ return plugin.defineWindow(function(ctx)
     -- this slot's render (which follows dialogs) asks for one.
     local dialogShown = false
 
-    -- The old button's place, now only the popover's anchor for ⌘L and the titlebar item's click.
-    -- It has no fill, role or handler, so presses pass through to the app's own controls. In side
-    -- tabs the pill lives in the sidebar footer, but the popover still opens here at the top.
+    -- A fallback anchor for ⌘L while the pill is hidden: no fill, role or handler, so presses pass
+    -- through to the app's own controls. When the pill shows, the popover anchors to it instead.
     ctx:AddSlot({
         id = "trigger",
         at = "window.overlay",
