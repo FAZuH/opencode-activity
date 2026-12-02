@@ -36,7 +36,6 @@
   "answer.number": "Type a number…",
   "answer.open": "Open session",
   "reply.failed": "Couldn’t send the reply",
-  "answer.dismiss": "Dismiss",
   "answer.next": "Next",
   "answer.send": "Send",
   "answer.question": "Question {{number}}"

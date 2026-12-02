@@ -115,6 +115,9 @@ return plugin.defineWindow(function(ctx)
 
     local sections = model.empty()
     local extra = model.emptyExtra()
+    -- Requests answered from here, by id, with when: a read that began before the answer landed
+    -- still lists them, and mustn't put them back.
+    local replied: { [string]: number } = {}
     local digest = ""
     -- Which blocked session's reply card shows beside the list (`hover.luau`), and where.
     local hoverState = hover.initial
@@ -321,25 +324,39 @@ return plugin.defineWindow(function(ctx)
                 want(s.location.directory)
             end
         end
+        -- Every folder at once: one at a time, a read takes seconds and Blocked lags behind.
+        local left = #dirs
         for _, dir in dirs do
-            local perms = get("/api/permission/request" .. location(dir))
-            if type(perms) == "table" and type(perms.data) == "table" then
-                for _, item in perms.data do
-                    if type(item) == "table" and type(item.sessionID) == "string" then
-                        local root = rootOf(item.sessionID)
-                        blocked[root] = blocked[root] or permissionOf(item)
+            task.spawn(function()
+                pcall(function()
+                    local perms = get("/api/permission/request" .. location(dir))
+                    if type(perms) == "table" and type(perms.data) == "table" then
+                        for _, item in perms.data do
+                            if type(item) == "table" and type(item.sessionID) == "string" then
+                                local root = rootOf(item.sessionID)
+                                if not replied[item.id] then
+                                    blocked[root] = blocked[root] or permissionOf(item)
+                                end
+                            end
+                        end
                     end
-                end
-            end
-            local forms = get("/api/form" .. location(dir))
-            if type(forms) == "table" and type(forms.data) == "table" then
-                for _, item in forms.data do
-                    if type(item) == "table" and type(item.sessionID) == "string" then
-                        local root = rootOf(item.sessionID)
-                        blocked[root] = blocked[root] or questionOf(item)
+                    local forms = get("/api/form" .. location(dir))
+                    if type(forms) == "table" and type(forms.data) == "table" then
+                        for _, item in forms.data do
+                            if type(item) == "table" and type(item.sessionID) == "string" then
+                                local root = rootOf(item.sessionID)
+                                if not replied[item.id] then
+                                    blocked[root] = blocked[root] or questionOf(item)
+                                end
+                            end
+                        end
                     end
-                end
-            end
+                end)
+                left -= 1
+            end)
+        end
+        while left > 0 do
+            task.wait(0.02)
         end
         extra.blocked = blocked
         recompute()
@@ -546,6 +563,17 @@ return plugin.defineWindow(function(ctx)
                 drafts[id] = nil
                 tabs[id] = nil
                 hoverStep({ type = "reset" })
+                -- It's answered: out of Blocked now, not after the next read.
+                replied[id] = System:Now()
+                task.delay(30, function()
+                    replied[id] = nil
+                end)
+                for root, blocked in extra.blocked do
+                    if blocked.id == id then
+                        extra.blocked[root] = nil
+                    end
+                end
+                recompute(true)
                 read()
             else
                 Toast:Show({ title = I18n:T("reply.failed"), description = res.error or `HTTP {res.status}`, variant = "error" })
@@ -703,9 +731,6 @@ return plugin.defineWindow(function(ctx)
                     sending = sending,
                     pick = pick,
                     submit = submit,
-                    cancel = function(b)
-                        send(b.id, "dismiss", "DELETE", formPath(b))
-                    end,
                     decide = function(b, decision)
                         send(b.id, decision, "POST", `/api/session/{Server:EncodeUri(b.sessionId)}/permission/{Server:EncodeUri(b.id)}/reply`, { decision = decision })
                     end,
