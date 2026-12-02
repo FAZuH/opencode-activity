@@ -2,7 +2,7 @@
 -- The popover, in the app's dropdown look (`menu-v2`, `opencode-ui/src/popover`): a raised surface
 -- with 6 pt corners 2 pt around its rows, 4 pt row highlights, group titles as its list headers
 -- (12 pt, faint) on 28 pt rows, labels 12 pt in. Its groups are Catch up, Working and Recent, each row a
--- session card that a click opens in its tab: the title with the status mark at its end, then the
+-- session card that a click opens in its tab: the title (with the spinner while it works), then the
 -- folder with the age, and for a blocked session what it waits for. The open session's card is
 -- tinted as a selected row. Under the list, a hairline and the filter; beside it, while the pointer rests on a
 -- card, a card with the session's context.
@@ -211,20 +211,11 @@ local function waits(e: model.Entry): boolean
     return e.status == "approval" or e.status == "input"
 end
 
-local function dot(size: number, fill: Color, opacity: number?): ui.Node
-    return ui.box({ w = size, h = size, radius = size / 2, fill = fill, opacity = opacity })
-end
-
--- The mark at the title's end: Rune's activity spinner while it works, else a dot.
+-- The mark at the title's end: Rune's activity spinner while it works, else none (the group
+-- already says what needs you, and a failed run says so on its folder line).
 local function mark(e: model.Entry): ui.Node?
     if e.status == "working" then
         return ui.icon("radar", { size = 14, color = "icon-weak" })
-    elseif e.status == "failed" then
-        return dot(6, "status-danger")
-    elseif e.status == "unread" then
-        return dot(6, "accent")
-    elseif e.status == "idle" then
-        return dot(6, "border-strong")
     end
     return nil
 end
