@@ -228,7 +228,7 @@ function M.sections(list: { Session }, extra: Extra): Sections
     return out
 end
 
--- What the titlebar button and a closed popover care about: the counts, and which sessions wait.
+-- What the titlebar button and a closed dialog care about: the counts, and which sessions wait.
 function M.digest(s: Sections): string
     local ids = {}
     for _, e in s.needs do
@@ -243,16 +243,7 @@ function M.folder(directory: string): string
     return name or directory
 end
 
--- A folder with the home folder as `~`, for the hover card.
-function M.short(directory: string): string
-    local home = string.match(directory, "^/Users/[^/]+") or string.match(directory, "^/home/[^/]+")
-    if home then
-        return "~" .. string.sub(directory, #home + 1)
-    end
-    return directory
-end
-
--- Whether `e` matches every word of the lowercased filter: in its title, folder or what it
+-- Whether `e` matches every word of the lowercased search query: in its title, folder or what it
 -- waits for.
 function M.matches(e: Entry, query: string): boolean
     if query == "" then

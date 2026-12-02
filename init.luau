@@ -1,33 +1,23 @@
 --!strict
--- Inbox pill: the session list a titlebar item opens (or ⌘L), with the sessions that are
--- blocked on you (a permission or a question), the
--- ones working, and the recent ones; a click opens the session in its tab, and resting on a card
--- shows its context.
+-- Inbox pill: the session list a titlebar item opens as a centered dialog (or ⌘L), with the
+-- sessions blocked on you (a permission or a question), the ones working, and the recent ones; a
+-- click opens the session in its tab, and Reply opens a waiting request inside the dialog.
 --
 -- The button is a plain titlebar item, so Rune places it: at the titlebar's trailing end in Top
--- tabs, and in the sidebar footer in side tabs and the Inbox layout. The window overlay holds an
--- invisible box where the old button was, which keeps the popover's ⌘L anchor without covering
--- the app's own controls.
+-- tabs, and in the sidebar footer in side tabs and the Inbox layout. The dialog is centered by the
+-- host, wherever the button sits.
 
--- Keyboard: the popover opens on Filter; ↓ and ↑ go to the first and last row, the list is one Tab
+-- Keyboard: the dialog opens on Search; ↓ and ↑ go to the first and last row, the list is one Tab
 -- stop that ↑ ↓ Home End move through and Return opens, ← on a blocked row goes into its reply
 -- card (its answers take ↑ ↓ and Space or Return, Tab reaches the typed answer and Send), and
 -- Escape or → goes back to the row.
 local plugin = require("@opencode/plugin")
-local ui = require("@opencode/ui")
 local model = require("@self/model")
 local view = require("@self/view")
-local hover = require("@self/hover")
 local reply = require("@self/reply")
 
 local ITEM = "inbox"
-local POPOVER = "inbox"
--- The button's key, which the popover hangs from.
-local TRIGGER = "inbox-pill-trigger"
--- Where the old button sat, for the popover's ⌘L anchor: 8 down, 36 x 28, flush with the
--- window's trailing edge. It draws nothing and takes no pointer input.
-local ANCHOR_TOP = 8
-local ANCHOR_SIZE = 36
+local DIALOG = "inbox"
 -- The app's own server's live sessions (not archived) read for which still exist, their read
 -- marks and run starts.
 local READ_LIMIT = 500
@@ -68,7 +58,6 @@ return plugin.defineWindow(function(ctx)
     local Sessions = ctx:GetService("Sessions")
     local Servers = ctx:GetService("Servers")
     local Server = ctx:GetService("Server")
-    local Popover = ctx:GetService("Popover")
     local Tabs = ctx:GetService("Tabs")
     local I18n = ctx:GetService("I18n")
     local System = ctx:GetService("System")
@@ -77,11 +66,6 @@ return plugin.defineWindow(function(ctx)
     local Layout = ctx:GetService("Layout")
     local Dialog = ctx:GetService("Dialog")
     local Toast = ctx:GetService("Toast")
-    -- The native pill's element key, so the popover opens beside the button Rune drew, wherever
-    -- Rune put it (titlebar in Top tabs, sidebar footer in side tabs and Inbox).
-    local pillKey = `plugin-titlebar-{ctx.id}.{ITEM}`
-    -- Whether the pill shows. Plugins can't read the tab layout, so outside Top tabs it's hidden
-    -- from the palette; ⌘L still opens the inbox, beside an unseen anchor where it was.
     local buttonHidden = Store:Value("buttonHidden", false)
 
     local changed = ctx:CreateSignal()
@@ -91,14 +75,11 @@ return plugin.defineWindow(function(ctx)
         answers[i] = ctx:CreateEditor()
     end
     -- One field holds the keyboard at a time. A plugin field keeps claiming focus while its editor
-    -- says it's focused, so a field taking focus clears the others' (else Filter takes it back).
+    -- says it's focused, so a field taking focus clears the others.
     local editors: { Editor } = { filter }
     for _, field in answers do
         table.insert(editors, field)
     end
-    -- The field that last took the keyboard, which a press on the reply card off its controls
-    -- gives it back to.
-    local lastFocused: Editor = filter
     local function focusOnly(target: Editor)
         for _, field in editors do
             if field ~= target and field:Focused() then
@@ -112,11 +93,10 @@ return plugin.defineWindow(function(ctx)
     for _, field in editors do
         field.FocusChanged:Connect(function(on: boolean)
             if on then
-                lastFocused = field
                 focusOnly(field)
             end
             -- Draw again: a field takes the keyboard as it draws with its editor focused, and the
-            -- popover's memo would otherwise keep the old draw, leaving the keyboard in Filter.
+            -- dialog's memo would otherwise keep the old draw.
             changed:Fire()
         end)
     end
@@ -127,35 +107,31 @@ return plugin.defineWindow(function(ctx)
     -- still lists them, and mustn't put them back.
     local replied: { [string]: number } = {}
     local digest = ""
-    -- Which blocked session's reply card shows beside the list (`hover.luau`), and where.
-    local hoverState = hover.initial
-    -- The pointer is over the list (its rows, titles and gaps), from the list's own hover.
-    local pointerInList = false
-    local frozenTop: { key: string, top: number }? = nil
-    local hoverStep: (event: hover.Event) -> ()
-    hoverStep = function(event)
-        local before = hover.shown(hoverState)
-        local next, effects = hover.step(hoverState, event)
-        hoverState = next
-        -- Another card (or none): the typed answers were the last card's, and it shows anew.
-        if hover.shown(hoverState) ~= before then
-            frozenTop = nil
-            for _, field in answers do
-                if field:Text() ~= "" then
-                    field:SetText("")
+    local replyingKey: string? = nil
+    local function replying(): model.Entry?
+        if replyingKey then
+            for _, e in sections.needs do
+                if view.key(e) == replyingKey and (e.status == "approval" or e.status == "input") then
+                    return e
                 end
             end
         end
-        for _, effect in effects do
-            if effect.type == "redraw" then
-                changed:Fire()
-            else
-                local token = effect.token
-                task.delay(effect.seconds, function()
-                    hoverStep({ type = "timer", token = token })
-                end)
+        return nil
+    end
+    local function clearReply()
+        if replyingKey == nil then
+            return
+        end
+        replyingKey = nil
+        for _, field in answers do
+            if field:Focused() then
+                field:Blur()
+            end
+            if field:Text() ~= "" then
+                field:SetText("")
             end
         end
+        changed:Fire()
     end
 
     local function routed(): { [string]: boolean }
@@ -170,14 +146,23 @@ return plugin.defineWindow(function(ctx)
         return ids
     end
 
-    -- Sorts the sessions again. The button redraws when its counts change; an open popover on
+    -- Sorts the sessions again. The button redraws when its counts change; an open dialog on
     -- any change, so titles and states stay current.
     local function recompute(force: boolean?)
         extra.routed = routed()
+        local previousReply = replying()
         local nextSections = model.sections(Sessions:List({ server = "*" }), extra)
         local nextDigest = model.digest(nextSections)
         sections = nextSections
-        if force or nextDigest ~= digest or Popover:IsOpen(POPOVER) then
+        local currentReply = replying()
+        local previousRequest = previousReply and previousReply.blocked
+        if replyingKey and (not currentReply or (previousRequest and (not currentReply.blocked or currentReply.blocked.id ~= previousRequest.id))) then
+            clearReply()
+            if Dialog:IsOpen(DIALOG) then
+                focusOnly(filter)
+            end
+        end
+        if force or nextDigest ~= digest or Dialog:IsOpen(DIALOG) then
             digest = nextDigest
             changed:Fire()
         end
@@ -417,9 +402,9 @@ return plugin.defineWindow(function(ctx)
     end
 
     ---------------------------------------------------------------------------------------------
-    -- The popover.
+    -- The inbox dialog.
 
-    -- While the popover shows, its ages tick.
+    -- While the dialog shows, its ages tick.
     local ticking = false
     local function tick()
         if ticking then
@@ -430,7 +415,7 @@ return plugin.defineWindow(function(ctx)
             local since = 0
             while true do
                 task.wait(1)
-                if not Popover:IsOpen(POPOVER) then
+                if not Dialog:IsOpen(DIALOG) then
                     break
                 end
                 since += 1
@@ -453,36 +438,24 @@ return plugin.defineWindow(function(ctx)
     end
 
     local function toggle()
-        local opening = not Popover:IsOpen(POPOVER)
-        hoverStep({ type = "reset" })
-        if opening then
-            filter:SetText("")
-            recompute(true)
-            read()
+        if Dialog:IsOpen(DIALOG) then
+            clearReply()
+            Dialog:Close()
+            return
         end
-        -- Anchor to the pill itself when it shows; the invisible box is only a fallback for
-        -- ⌘L while the pill is hidden (a dialog is open, or the command hid it).
-        local anchor = if buttonHidden:Get() or Dialog:AnyOpen() then TRIGGER else pillKey
-        Popover:Toggle({
-            id = POPOVER,
-            anchorKey = anchor,
-            triggerKey = anchor,
-            side = "bottom",
-            align = "end",
-            gap = 6,
-        })
-        if opening then
-            tick()
-            task.defer(function()
-                filter:Focus()
-            end)
-        end
+        clearReply()
+        filter:SetText("")
+        recompute(true)
+        Dialog:Open(DIALOG)
+        read()
+        tick()
+        focusOnly(filter)
     end
 
     local function open(e: model.Entry)
-        hoverStep({ type = "reset" })
+        clearReply()
         Tabs:Open({ server = e.session.serverId, sessionId = e.session.id })
-        Popover:Close()
+        Dialog:Close()
     end
 
     local function query(): string
@@ -518,10 +491,9 @@ return plugin.defineWindow(function(ctx)
     end
 
     filter.Changed:Connect(function()
-        hoverStep({ type = "reset" })
         changed:Fire()
     end)
-    -- ↓ from Filter to the first row, ↑ to the last (Filter sits under the list); from there the
+    -- ↓ from Search to the first row, ↑ to the last; from there the
     -- list's focus group moves between rows.
     local function focusRow(e: model.Entry)
         Layout:Focus(`row-{view.key(e)}`)
@@ -539,16 +511,6 @@ return plugin.defineWindow(function(ctx)
             open(e)
         end
     end)
-
-    local function serverName(key: string): string
-        for _, s in Servers:List() do
-            if s.key == key and not s.isLocal then
-                return s.name
-            end
-        end
-        -- The app's own server, as its picker names it.
-        return I18n:T("server.this")
-    end
 
     ---------------------------------------------------------------------------------------------
     -- Replying from the reply card, as Rune's own dock replies (`opencode-kit` `reply_form`,
@@ -618,7 +580,13 @@ return plugin.defineWindow(function(ctx)
             if res.ok then
                 drafts[id] = nil
                 tabs[id] = nil
-                hoverStep({ type = "reset" })
+                local current = replying()
+                if current and current.blocked and current.blocked.id == id then
+                    clearReply()
+                    if Dialog:IsOpen(DIALOG) then
+                        focusOnly(filter)
+                    end
+                end
                 -- It's answered: out of Blocked now, not after the next read.
                 replied[id] = System:Now()
                 task.delay(30, function()
@@ -693,17 +661,9 @@ return plugin.defineWindow(function(ctx)
 
     -- The card shows exactly one form, so Enter in any of its fields submits it when it's answered.
     local function shownQuestion(): model.Question?
-        local key = hover.shown(hoverState)
-        if key == nil then
-            return nil
-        end
-        for _, e in sections.needs do
-            local b = e.blocked
-            if view.key(e) == key and b and b.kind == "question" then
-                return b
-            end
-        end
-        return nil
+        local e = replying()
+        local b = e and e.blocked
+        return if b and b.kind == "question" then b else nil
     end
     for _, field in answers do
         field.Changed:Connect(function()
@@ -720,19 +680,10 @@ return plugin.defineWindow(function(ctx)
     -- The keyboard in the reply card: ← on a blocked row opens its card and moves in, to its answers
     -- (or its answer field, or Allow once); Escape or → goes back to the row. While it's in, the card
     -- follows the questions: the next one's answers take the keyboard.
-    local keyboardIn: string? = nil
-    local function entryOf(key: string): model.Entry?
-        for _, e in sections.needs do
-            if view.key(e) == key then
-                return e
-            end
-        end
-        return nil
-    end
     local function focusCard(e: model.Entry)
         local b = e.blocked
         task.delay(0.05, function()
-            if keyboardIn ~= view.key(e) then
+            if not Dialog:IsOpen(DIALOG) or replyingKey ~= view.key(e) then
                 return
             end
             if b and b.kind == "permission" then
@@ -744,36 +695,31 @@ return plugin.defineWindow(function(ctx)
                 elseif f and reply.typable(f) then
                     focusOnly(answers[typedIndex(b, f)])
                 else
-                    Layout:Focus("inbox-pill-hover")
+                    Layout:Focus("inbox-reply-back")
                 end
             else
-                Layout:Focus("inbox-pill-hover")
+                Layout:Focus("inbox-reply-back")
             end
         end)
     end
     local function enterCard(e: model.Entry)
-        local key = view.key(e)
-        hoverStep({ type = "reset" })
-        hoverStep({ type = "entered", key = key, blocked = true })
-        hoverStep({ type = "card.entered" })
-        keyboardIn = key
+        clearReply()
+        filter:Blur()
+        replyingKey = view.key(e)
         changed:Fire()
         focusCard(e)
     end
     local function leaveCard(e: model.Entry)
-        keyboardIn = nil
-        hoverStep({ type = "reset" })
-        changed:Fire()
+        clearReply()
         task.delay(0.05, function()
-            focusRow(e)
+            if Dialog:IsOpen(DIALOG) and replyingKey == nil then
+                focusRow(e)
+            end
         end)
     end
     -- The question moved on (a pick, Next, a step): its answers take the keyboard if it was in.
     followCard = function(b: model.Question)
-        if keyboardIn == nil then
-            return
-        end
-        local e = entryOf(keyboardIn)
+        local e = replying()
         if e and e.blocked and e.blocked.id == b.id then
             focusCard(e)
         end
@@ -781,8 +727,7 @@ return plugin.defineWindow(function(ctx)
     for _, field in answers do
         field.KeyPressed:Connect(function(name: string)
             if name == "Escape" then
-                local key = hover.shown(hoverState)
-                local e = if key then entryOf(key) else nil
+                local e = replying()
                 if e then
                     leaveCard(e)
                 end
@@ -790,80 +735,34 @@ return plugin.defineWindow(function(ctx)
         end)
     end
 
-    -- While an answer is being typed or sent, resting on another row doesn't take the card away.
-    local function locked(): boolean
-        if sending.kind == "sending" then
-            return true
-        end
-        for _, field in answers do
-            if field:Focused() then
-                return true
-            end
-        end
-        return false
-    end
-
-    ctx:AddPopover({
-        id = POPOVER,
+    ctx:AddDialog({
+        id = DIALOG,
         title = I18n:T("inbox"),
+        size = "large",
+        onDismiss = clearReply,
         render = function(v, _props)
             local current = Sessions:Routed()
-            local h = hover.shown(hoverState)
+            local entry = replying()
+            local narrow = Layout:Narrow()
             local q = query()
-            local version = `{changed:Version()}:{current and current.id or ""}:{q}:{h or ""}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
+            local version = `{changed:Version()}:{current and current.id or ""}:{q}:{narrow}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
             return v:Memo("inbox", version, function()
                 return view.render(v, {
                     I18n = I18n,
                     sections = sections,
                     now = System:Now(),
                     query = q,
-                    filter = filter,
-                    hovered = h,
-                    serverName = serverName,
+                    search = filter,
+                    narrow = narrow,
+                    replying = entry,
                     open = open,
-                    hover = function(e, entered)
-                        if entered and keyboardIn ~= nil and keyboardIn ~= view.key(e) and not locked() then
-                            keyboardIn = nil
-                        end
-                        local key = view.key(e)
-                        if not entered then
-                            hoverStep({ type = "left", key = key, inList = pointerInList })
-                        elseif not (hover.held(hoverState) and locked()) then
-                            hoverStep({ type = "entered", key = key, blocked = e.status == "approval" or e.status == "input" })
-                        end
-                    end,
-                    hoverList = function(entered)
-                        pointerInList = entered
-                        if not entered then
-                            hoverStep({ type = "list.left" })
-                        end
-                    end,
-                    hoverCard = function(entered)
-                        hoverStep(if entered then { type = "card.entered" } else { type = "card.left" })
-                    end,
-                    dismiss = function()
-                        hoverStep({ type = "reset" })
-                        Popover:Close()
-                    end,
                     answers = answers,
                     tab = tabOf,
                     setTab = setTab,
                     advance = advance,
                     answered = answered,
                     typedIndex = typedIndex,
-                    cardTop = function(key, top)
-                        local frozen = frozenTop
-                        if frozen and frozen.key == key then
-                            return frozen.top
-                        end
-                        frozenTop = { key = key, top = top }
-                        return top
-                    end,
                     focusAnswer = focusOnly,
-                    keepFocus = function(field: Editor?)
-                        focusOnly(field or lastFocused)
-                        changed:Fire()
-                    end,
                     enterCard = enterCard,
                     leaveCard = leaveCard,
                     draft = draftOf,
@@ -936,8 +835,8 @@ return plugin.defineWindow(function(ctx)
     -- this slot's render (which follows dialogs) asks for one.
     local dialogShown = false
 
-    -- A fallback anchor for ⌘L while the pill is hidden: no fill, role or handler, so presses pass
-    -- through to the app's own controls. When the pill shows, the popover anchors to it instead.
+    -- Watches dialogs for the pill: the host only calls a titlebar item's `show` again on a
+    -- refresh, so ask for one when a modal opens or closes. Draws nothing.
     ctx:AddSlot({
         id = "trigger",
         at = "window.overlay",
@@ -949,9 +848,7 @@ return plugin.defineWindow(function(ctx)
                     item:Refresh()
                 end)
             end
-            return ui.box({ pin = { top = ANCHOR_TOP, right = 0 }, w = ANCHOR_SIZE, h = 28 }, {
-                ui.box({ key = TRIGGER, w = ANCHOR_SIZE, h = 28 }),
-            })
+            return nil
         end,
     })
 

@@ -1,14 +1,9 @@
 # Opencode Activity
 
-An inbox for [OpenCode (Rune)](https://opencode.ai). A button opens a popover with your sessions,
-so you can see what needs you and answer it without leaving the tab you're in. It sits at the end
+An inbox for [OpenCode (Rune)](https://opencode.ai). A button opens a centered dialog with your
+sessions, so you can see what needs you and answer it without leaving the tab you're in. It sits at the end
 of the titlebar in the **Top tabs** layout and at the foot of the sidebar in side tabs and Inbox;
 **⌘L** opens the inbox anywhere.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img alt="The inbox open from the titlebar in the Top tabs layout, with Catch up, Working and Recent sessions, and a reply card answering a question beside it" src="docs/screenshot-light.png">
-</picture>
 
 ## Where the button sits
 
@@ -18,9 +13,8 @@ The button is a normal Rune titlebar item, so Rune places it for the active layo
 - **Side tabs and Inbox**: a pill at the foot of the sidebar.
 - **Narrow windows**: Rune keeps titlebar items in the titlebar, whatever the layout.
 
-In every layout, **⌘L** opens and closes the inbox, and the popover opens beside the pill — in the
-titlebar or at the sidebar foot. Run **Show or hide the inbox button** from the command palette to
-hide the pill; the shortcut keeps working.
+In every layout, **⌘L** opens and closes the inbox as a centered dialog. Run **Show or hide the
+inbox button** from the command palette to hide the pill; the shortcut keeps working.
 
 ## What it shows
 
@@ -30,13 +24,14 @@ hide the pill; the shortcut keeps working.
   label shows how many sessions are waiting and working.
 - **Working**: running sessions, with a spinner and how long the run has gone.
 - **Recent**: everything else, newest first.
-- **Filter** at the bottom narrows the list as you type.
+- **Search** at the top narrows the list as you type.
 
 Archived and deleted sessions never show.
 
 ## Answering from the inbox
 
-Hover a waiting session (or press **←** on it) and a reply card opens beside the list:
+Choose **Reply** on a waiting session (or press **←** on its row). The request opens inside the
+dialog. **Back to inbox** returns to the search results.
 
 - **Questions** look like the composer's question dock: pick an answer, type your own, step
   through several questions, and send.
@@ -48,7 +43,7 @@ Hover a waiting session (or press **←** on it) and a reply card opens beside t
 | Where | Keys |
 | --- | --- |
 | Anywhere | **⌘L** opens and closes the inbox |
-| Filter | Type to filter; **↓** / **↑** go to the first / last row |
+| Search | Type to search; **↓** / **↑** go to the first / last row |
 | List | **↑ ↓ Home End** move, **Return** opens the session, **←** opens a waiting session's reply card |
 | Reply card | **↑ ↓** move between answers, **Space** / **Return** pick, **Tab** reaches the text field and Send, **Escape** or **→** goes back to the row |
 
@@ -121,8 +116,7 @@ any change to its files.
 | --- | --- |
 | `init.luau` | Services, server reads (read marks, pending questions and permissions, live sessions), replies, the titlebar button, ⌘L, keyboard |
 | `model.luau` | Sorts sessions into Catch up, Working and Recent |
-| `view.luau` | The popover, the rows and the reply card |
-| `hover.luau` | When the reply card shows and hides |
+| `view.luau` | The dialog, search results and reply view |
 | `reply.luau` | Builds a question's answer as Rune's dock does |
 | `locales/en.json` | Strings |
-| `icons/` | The inbox, filter and spinner icons |
+| `icons/` | The inbox and spinner icons |
