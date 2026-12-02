@@ -2,8 +2,8 @@
 -- The popover, in the app's dropdown look (`menu-v2`, `opencode-ui/src/popover`): a raised surface
 -- with 6 pt corners 2 pt around its rows, 4 pt row highlights, group titles as its list headers
 -- (12 pt, faint) on 28 pt rows, labels 12 pt in. Its groups are Catch up, Working and Recent, each row a
--- session card that a click opens in its tab: the title (with the spinner while it works), then the
--- folder with the age, and for a blocked session what it waits for. Under the list, a hairline and
+-- session card that a click opens in its tab: the title, then the folder with the age (a dot
+-- before it in Catch up, the spinner and how long it has run while it works), and for a blocked session what it waits for. Under the list, a hairline and
 -- the filter; beside it, while the pointer rests on a card, a card with the session's context.
 
 local ui = require("@opencode/ui")
@@ -146,6 +146,9 @@ local TITLE = textStyle(13, "text-chrome", "medium")
 -- beside its title.
 local LINE = textStyle(13, "text-weak")
 local AGE = table.freeze({ size = 13, lineHeight = 16, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
+-- A Catch up row's age after a 6 pt dot (the accent, or the danger red for a run that failed),
+-- and a working row's time after the spinner.
+local AGE_DOT = table.freeze({ gap = 6, align = "center" } :: UiBoxProps)
 -- What a blocked card waits for, in an outlined box.
 local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, fill = "surface-2", border = "border-weak" } :: UiBoxProps)
 local CALLOUT_HEAD = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-chrome", noWrap = true, truncate = true } :: UiTextProps)
@@ -243,13 +246,13 @@ local function waits(e: model.Entry): boolean
     return e.status == "approval" or e.status == "input"
 end
 
--- The mark at the title's end: Rune's activity spinner while it works, else none (the group
--- already says what needs you, and a failed run says so on its folder line).
-local function mark(e: model.Entry): ui.Node?
-    if e.status == "working" then
-        return ui.icon("radar", { size = 14, color = "icon-weak" })
+-- How long a run has gone: seconds under a minute, then as an age.
+local function elapsed(I18n: I18nService, ms: number): string
+    local s = math.max(0, math.floor(ms / 1000))
+    if s < 60 then
+        return I18n:T("age.seconds", { count = s })
     end
-    return nil
+    return age(I18n, ms)
 end
 
 local function line(env: Env, e: model.Entry): string
@@ -299,7 +302,7 @@ local function rowLabel(env: Env, e: model.Entry, title: string): string
             table.insert(parts, text)
         end
     elseif e.status == "working" then
-        table.insert(parts, I18n:T("badge.working"))
+        table.insert(parts, I18n:T("badge.working") .. " " .. elapsed(I18n, env.now - e.since))
     elseif e.status == "failed" then
         table.insert(parts, I18n:T("badge.failed"))
     elseif e.unread then
@@ -317,13 +320,20 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
     local I18n = env.I18n
     local title = if s.title ~= "" then s.title else I18n:T("untitled")
     local head: { ui.Node } = { ui.text(title, TITLE) }
-    local m = mark(e)
-    if m then
-        table.insert(head, m)
-    end
     local foot: { ui.Node } = { ui.text(line(env, e), LINE) }
-    if e.status ~= "working" then
-        table.insert(foot, ui.text(age(I18n, env.now - e.since), AGE))
+    if e.status == "working" then
+        -- Working: Rune's activity spinner before how long the run has gone.
+        local spinner = ui.icon("radar", { size = 12, color = "icon-weak" })
+        table.insert(foot, ui.row(AGE_DOT, { spinner, ui.text(elapsed(I18n, env.now - e.since), AGE) }))
+    else
+        local when = ui.text(age(I18n, env.now - e.since), AGE)
+        -- In Catch up (waiting on you, or finished since anyone looked): a dot before the age.
+        if waits(e) or e.unread then
+            local dot = ui.box({ w = 6, h = 6, radius = 3, fill = if e.status == "failed" then "status-danger" else "accent" })
+            table.insert(foot, ui.row(AGE_DOT, { dot, when }))
+        else
+            table.insert(foot, when)
+        end
     end
     local kids: { ui.Node } = { ui.box(LIT), ui.row(LINE1, head), ui.row(LINE2, foot) }
     if waits(e) then

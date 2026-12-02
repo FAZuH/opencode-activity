@@ -39,5 +39,6 @@
   "section.catchup": "Catch up",
   "answer.question.current": "Question {{number}} of {{total}}, current",
   "reply.label": "Reply to {{title}}",
-  "answer.picked": "{{label}}, selected"
+  "answer.picked": "{{label}}, selected",
+  "age.seconds": "{{count}}s"
 }

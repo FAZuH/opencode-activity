@@ -424,12 +424,26 @@ return plugin.defineWindow(function(ctx)
         end
         ticking = true
         task.spawn(function()
+            local since = 0
             while true do
-                task.wait(20)
+                task.wait(1)
                 if not Popover:IsOpen(POPOVER) then
                     break
                 end
-                changed:Fire()
+                since += 1
+                -- Every second while a run under a minute old shows its seconds, else every 20.
+                local fresh = false
+                local now = System:Now()
+                for _, e in sections.working do
+                    if now - e.since < 60000 then
+                        fresh = true
+                        break
+                    end
+                end
+                if fresh or since >= 20 then
+                    since = 0
+                    changed:Fire()
+                end
             end
             ticking = false
         end)
