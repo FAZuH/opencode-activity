@@ -22,6 +22,8 @@ export type Env = {
     serverName: (serverId: string) -> string,
     open: (entry: model.Entry) -> (),
     hover: (entry: model.Entry, entered: boolean) -> (),
+    -- The pointer entered or left the list.
+    hoverList: (entered: boolean) -> (),
     -- The pointer entered or left the reply card.
     hoverCard: (entered: boolean) -> (),
     -- Replying from the card: the fields typed answers go in (one per typable question, in
@@ -703,7 +705,11 @@ function M.render(v: View, env: Env): ui.Node
         search,
         -- One Tab stop: ↑ ↓ Home End and type-ahead move between rows, Return opens one, and ←
         -- on a blocked row goes into its reply card (the row's own key).
-        ui.frame(LIST, rows),
+        ui.frame(with(LIST, {
+            onHover = v:Handler(function(ev)
+                env.hoverList(ev.entered == true)
+            end),
+        }), rows),
         ui.divider(),
         -- The filter's room, under the hairline.
         ui.box({ w = "full", h = SEARCH_H }),

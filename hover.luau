@@ -1,10 +1,11 @@
 --!strict
 -- Hover intent for the reply card beside the list, which only a blocked session has. It shows the
 -- moment the pointer comes onto a blocked row. While it shows, another row takes over only once
--- the pointer rests on it for `AIM`: on the way from a row to its card (which can sit far below
--- the row, level with its own top) the pointer crosses other rows, and Rune's flyouts give way the
--- same way (`AIM_TIMEOUT`; hover events carry no position, so there's no safe triangle). Leaving
--- a row for nothing keeps the card for `CROSS`, the 2 pt crossing onto it. Once the pointer
+-- the pointer rests on it, `AIM` for another blocked row's card and `LINGER` for a row with none:
+-- on the way from a row to its card (which can sit far below the row, level with its own top) the
+-- pointer crosses other rows, and Rune's flyouts give way the same way (`AIM_TIMEOUT`; hover
+-- events carry no position, so there's no safe triangle). A gap in the list (a group title) keeps
+-- it as a row with none does; leaving the list keeps it for `CROSS`, the crossing onto the card. Once the pointer
 -- reaches the card it is held: it stays, so a reply can be typed, until the pointer rests on
 -- another row (a blocked row's card replaces it; any other row hides it), a reply is sent, or the
 -- popover closes. `step` takes an event and returns the effects to run; timers come back as events.
@@ -14,8 +15,11 @@ local hover = {}
 -- Seconds a card outlives its row once the pointer leaves it for nothing: enough to cross onto the
 -- card, too short to see.
 hover.CROSS = 0.1
--- Seconds the pointer rests on another row before it takes over from a shown card.
+-- Seconds the pointer rests on another blocked row before its card takes over from a shown one.
 hover.AIM = 0.15
+-- Seconds it rests on a row with no card before the shown card goes: longer, since a card's answer
+-- field can sit far below its row, and the way there runs down the list past other rows.
+hover.LINGER = 0.4
 
 -- A row the pointer came onto while a card shows, which takes over when its timer fires.
 export type Target = { key: string, blocked: boolean }
@@ -29,7 +33,10 @@ export type State =
 
 export type Event =
     { type: "entered", key: string, blocked: boolean }
-    | { type: "left", key: string }
+    -- `inList`: still over the list (a group title, a gap), not out of it.
+    | { type: "left", key: string, inList: boolean }
+    -- The pointer left the list: for the popover's edge, or onto the card.
+    | { type: "list.left" }
     | { type: "card.entered" }
     | { type: "card.left" }
     | { type: "timer", token: number }
@@ -69,7 +76,7 @@ end
 
 -- Another row while a card shows: it takes over if the pointer stays.
 local function aim(key: string, target: Target, held: boolean): (State, { Effect })
-    local token, effect = timer(hover.AIM)
+    local token, effect = timer(if target.blocked then hover.AIM else hover.LINGER)
     return { kind = "aiming", key = key, target = target, token = token, held = held }, { effect }
 end
 
@@ -91,6 +98,11 @@ function hover.step(state: State, event: Event): (State, { Effect })
         elseif event.type == "card.entered" then
             return { kind = "held", key = state.key }, {}
         elseif state.kind == "shown" and ((event.type == "left" and event.key == state.key) or event.type == "card.left") then
+            -- Over the list's gaps the card stays as over a row with none; out of the list, only for
+            -- the crossing onto the card.
+            local token, effect = timer(if event.type == "left" and event.inList then hover.LINGER else hover.CROSS)
+            return { kind = "leaving", key = state.key, token = token }, { effect }
+        elseif state.kind == "leaving" and event.type == "list.left" then
             local token, effect = timer(hover.CROSS)
             return { kind = "leaving", key = state.key, token = token }, { effect }
         elseif state.kind == "leaving" and event.type == "timer" and event.token == state.token then
@@ -110,7 +122,7 @@ function hover.step(state: State, event: Event): (State, { Effect })
             if state.held then
                 return { kind = "held", key = state.key }, {}
             end
-            local token, effect = timer(hover.CROSS)
+            local token, effect = timer(if event.inList then hover.LINGER else hover.CROSS)
             return { kind = "leaving", key = state.key, token = token }, { effect }
         elseif event.type == "timer" and event.token == state.token then
             return onto(state, state.target.key, state.target.blocked)

@@ -128,6 +128,8 @@ return plugin.defineWindow(function(ctx)
     local digest = ""
     -- Which blocked session's reply card shows beside the list (`hover.luau`), and where.
     local hoverState = hover.initial
+    -- The pointer is over the list (its rows, titles and gaps), from the list's own hover.
+    local pointerInList = false
     local frozenTop: { key: string, top: number }? = nil
     local hoverStep: (event: hover.Event) -> ()
     hoverStep = function(event)
@@ -821,9 +823,15 @@ return plugin.defineWindow(function(ctx)
                         end
                         local key = view.key(e)
                         if not entered then
-                            hoverStep({ type = "left", key = key })
+                            hoverStep({ type = "left", key = key, inList = pointerInList })
                         elseif not (hover.held(hoverState) and locked()) then
                             hoverStep({ type = "entered", key = key, blocked = e.status == "approval" or e.status == "input" })
+                        end
+                    end,
+                    hoverList = function(entered)
+                        pointerInList = entered
+                        if not entered then
+                            hoverStep({ type = "list.left" })
                         end
                     end,
                     hoverCard = function(entered)
