@@ -91,6 +91,9 @@ return plugin.defineWindow(function(ctx)
     for _, field in answers do
         table.insert(editors, field)
     end
+    -- The field that last took the keyboard, which a press on the reply card off its controls
+    -- gives it back to.
+    local lastFocused: Editor = filter
     local function focusOnly(target: Editor)
         for _, field in editors do
             if field ~= target and field:Focused() then
@@ -104,8 +107,12 @@ return plugin.defineWindow(function(ctx)
     for _, field in editors do
         field.FocusChanged:Connect(function(on: boolean)
             if on then
+                lastFocused = field
                 focusOnly(field)
             end
+            -- Draw again: a field takes the keyboard as it draws with its editor focused, and the
+            -- popover's memo would otherwise keep the old draw, leaving the keyboard in Filter.
+            changed:Fire()
         end)
     end
 
@@ -717,6 +724,10 @@ return plugin.defineWindow(function(ctx)
                         return top
                     end,
                     focusAnswer = focusOnly,
+                    keepFocus = function()
+                        focusOnly(lastFocused)
+                        changed:Fire()
+                    end,
                     draft = draftOf,
                     answer = function(b)
                         return reply.answer(b.fields, draftOf(b))

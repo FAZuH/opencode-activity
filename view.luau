@@ -50,6 +50,8 @@ export type Env = {
     decide: (b: model.Permission, decision: string) -> (),
     -- A press beside the list, where no context card shows.
     dismiss: () -> (),
+    -- A press on the card off its controls: the keyboard back to the field that had it.
+    keepFocus: () -> (),
 }
 
 -- `menu-v2`'s measures, and what the hover card's placement adds up.
@@ -89,8 +91,9 @@ local LIST = table.freeze({
 } :: UiFrameProps)
 local GROUP = table.freeze({ w = "full", h = GROUP_H, pl = 12, pr = 6, gap = 6, align = "center" } :: UiBoxProps)
 local GROUP_NEXT = table.freeze({ w = "full", h = GROUP_H + GROUP_HEAD, pt = GROUP_HEAD, pl = 12, pr = 6, gap = 6, align = "center" } :: UiBoxProps)
--- A group's title: Desktop's list header, 12 pt on 18, faint (`popover::HEADER`).
-local GROUP_TEXT = table.freeze({ size = 12, lineHeight = 18, color = "text-faint", noWrap = true } :: UiTextProps)
+-- A group's title, as Rune's popovers title their lists (Session details' "Extensions"): 13 pt
+-- regular, faint.
+local GROUP_TEXT = table.freeze({ size = 13, lineHeight = 18, color = "text-faint", noWrap = true } :: UiTextProps)
 
 local CARD = table.freeze({
     w = "full",
@@ -120,8 +123,10 @@ local function textStyle(size: number, color: Color, weight: FontWeight?, opacit
     }) :: any
 end
 local TITLE = textStyle(13, "text-chrome", "medium")
-local LINE = textStyle(12, "text-weak")
-local AGE = table.freeze({ size = 12, lineHeight = 16, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
+-- The folder and the age, the group titles' size, as Rune's sidebar sets a session's folder
+-- beside its title.
+local LINE = textStyle(13, "text-weak")
+local AGE = table.freeze({ size = 13, lineHeight = 16, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
 -- What a blocked card waits for, in an outlined box.
 local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, border = "border-weak" } :: UiBoxProps)
 local CALLOUT_HEAD = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-chrome", noWrap = true, truncate = true } :: UiTextProps)
@@ -167,7 +172,10 @@ local MARK_SLOT = now({ w = 16, h = 18, center = true } :: UiBoxProps)
 local OPTION_TEXTS = now({ grow = 1, shrink = true, minW = 0, gap = 1 } :: UiBoxProps)
 local LABEL = now({ size = 13, lineHeight = 18, color = "text-chrome", wrap = true, w = "full", dir = "auto" } :: UiTextProps)
 local DESC = now({ size = 12, lineHeight = 16, color = "text-weak", wrap = true, w = "full", dir = "auto" } :: UiTextProps)
-local BAR = now({ w = "full", h = 36, pl = 14, pr = 6, gap = 8, align = "center" } :: UiBoxProps)
+-- The typed answer's row, the Filter row's height: the button sits 4 pt from the hairline, the
+-- card's bottom and its end alike.
+local BAR = now({ w = "full", h = 36, pl = 14, pr = 4, gap = 8, align = "center" } :: UiBoxProps)
+local ADVANCE = now({ key = "ans-submit-wrap", w = 28, h = 28 } :: UiBoxProps)
 -- A permission: what it wants to do, the tool's arguments, and the three answers.
 local REQUEST = now({ size = 13, weight = "medium", lineHeight = 18, color = "text-chrome", wrap = true, w = "full", pl = 12, pr = 10, pt = 7, pb = 4, dir = "auto" } :: UiTextProps)
 local ARGS_ROW = now({ w = "full", px = 10, pt = 2 } :: UiBoxProps)
@@ -425,24 +433,34 @@ local function questionBody(v: View, env: Env, b: model.Question, kids: { ui.Nod
     local sendingNow = busy and sending.choice == "submit"
     -- The composer's advance button (`composer_advance_button`): 28 pt, the submit look on the last
     -- question and the neutral one before it, faded (not disabled, which drops its fill) while
-    -- there's nothing to send. `ui.iconButton` draws every variant as a ghost, so it's a `ui.button`.
-    table.insert(bar, ui.button(now({
-        key = "ans-submit",
-        icon = if last then "arrow-up" else "arrow-right",
-        variant = if last then "submit" else "neutral",
-        label = I18n:T(if last then "answer.send" else "answer.next"),
-        help = I18n:T(if last then "answer.send" else "answer.next"),
-        w = 28,
-        h = 28,
-        loading = sendingNow,
-        disabled = busy and not sendingNow,
-        opacity = if ready or sendingNow then nil else (if last then 0.4 else 0.5),
-        onPress = v:Handler(function()
-            if ready and not busy then
-                env.advance(b)
-            end
-        end),
-    })))
+    -- there's nothing to send. Rune's `ui.button` draws those looks, but sets an icon-only button's
+    -- icon 4.5 pt off centre (it keeps room for a label) and fades it in on its own; `ui.iconButton`
+    -- draws no look at all. So it's a bare `ui.button` for the look and the press, with the arrow
+    -- (or the spinner while it sends) drawn over its centre; presses pass through to the button.
+    local glyph = if sendingNow
+        then ui.loader(now({ size = 14, pin = { top = 7, left = 7 } }))
+        else ui.icon(if last then "arrow-up" else "arrow-right", now({
+            size = 16,
+            color = if last then "bg-base" else "text-base",
+            pin = { top = 6, left = 6 },
+        }))
+    table.insert(bar, ui.box(ADVANCE, { opacity = if ready or sendingNow then nil else (if last then 0.4 else 0.5) }, {
+        ui.button(now({
+            key = "ans-submit",
+            variant = if last then "submit" else "neutral",
+            label = I18n:T(if last then "answer.send" else "answer.next"),
+            help = I18n:T(if last then "answer.send" else "answer.next"),
+            w = 28,
+            h = 28,
+            disabled = busy,
+            onPress = v:Handler(function()
+                if ready and not busy then
+                    env.advance(b)
+                end
+            end),
+        })),
+        glyph,
+    }))
     table.insert(foot, ui.row(BAR, { justify = if field then nil else "end" }, bar))
 end
 
@@ -590,6 +608,13 @@ function M.render(v: View, env: Env): ui.Node
             onHover = v:Handler(function(ev)
                 env.hoverCard(ev.entered == true)
             end),
+            -- A press on the card's heading or padding stays on the card (else it reaches the room
+            -- beside the list, whose press closes the popover), and the keyboard goes back to the
+            -- field that had it.
+            onPress = v:Handler(function()
+                env.keepFocus()
+            end),
+            focusable = false,
         }), { hovercard(v, env, h) }))
     end
     local beside = ui.box({
