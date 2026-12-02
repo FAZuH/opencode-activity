@@ -4,6 +4,11 @@ An inbox for [OpenCode (Rune)](https://opencode.ai)'s **Top tabs** layout. A but
 titlebar (or **⌘L**) opens a popover with your sessions, so you can see what needs you and answer it
 without leaving the tab you're in.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img alt="The inbox open from the titlebar in the Top tabs layout, with Catch up, Working and Recent sessions, and a reply card answering a question beside it" src="docs/screenshot-light.png">
+</picture>
+
 ## Top tabs only
 
 This plugin is meant for Rune's **Top tabs** layout, and only that one:
