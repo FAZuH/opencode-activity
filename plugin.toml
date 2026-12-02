@@ -1,10 +1,6 @@
 #:schema .types/plugin.schema.json
 id = "inbox-pill"
-name = "Inbox pill"
-version = "0.2.0"
+name = "Opencode Activity"
+version = "0.3.0"
 contract = "1.15"
-description = "Puts the Inbox in the titlebar for the Top tabs layout (⌘L): what's blocked on you, what's working, and recent sessions"
-
-# Whether Recent shows past its first 10 rows.
-[[stores]]
-name = "recentExpanded"
+description = "An inbox in the titlebar for the Top tabs layout (⌘L): catch up on sessions waiting on you or finished, answer their questions and permissions in place, and see what's working"
