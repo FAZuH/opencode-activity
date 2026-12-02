@@ -4,6 +4,20 @@ An inbox for [OpenCode (Rune)](https://opencode.ai)'s **Top tabs** layout. A but
 titlebar (or **⌘L**) opens a popover with your sessions, so you can see what needs you and answer it
 without leaving the tab you're in.
 
+## Top tabs only
+
+This plugin is meant for Rune's **Top tabs** layout, and only that one:
+
+- **The other layouts already have it.** Side tabs and Inbox keep your sessions in a sidebar, and
+  the Inbox layout sorts them by what needs you. Top tabs has no sidebar, so this plugin brings
+  that list into the titlebar. In the other layouts it would only repeat the sidebar.
+- **It's built around the Top tabs titlebar.** The button sits at the end of the tab strip and
+  keeps its room there, and the popover opens below it. Other layouts lay out the titlebar
+  differently, so the button may not line up there.
+- **It can't hide itself.** Rune doesn't tell plugins which layout is active, so the button can't
+  disappear on its own. If you switch to another layout, run **Show or hide the inbox button**
+  from the command palette.
+
 ## What it shows
 
 - **Catch up**: sessions waiting on you (a question or a permission), longest waiting first, then
@@ -47,9 +61,7 @@ Rows, answers and the card are labelled for screen readers.
    Or clone it anywhere and symlink that folder to the path above.
 2. Restart Rune and click **Enable** when it asks about the plugin. Rune asks again after every
    update, and only loads plugin changes on launch.
-3. Switch to the **Top tabs** layout. In the other layouts, run **Show or hide the inbox button**
-   from the command palette to hide the button (plugins can't read the layout yet); ⌘L still opens
-   the inbox.
+3. Use the **Top tabs** layout (see [Top tabs only](#top-tabs-only)).
 
 Requires Rune with plugin contract 1.15.
 
