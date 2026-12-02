@@ -10,8 +10,6 @@
   "empty": "No sessions yet",
   "empty.filter": "No matching sessions",
   "filter": "Filter",
-  "more": "Show more",
-  "less": "Show less",
   "age.now": "now",
   "age.minutes": "{{count}}m",
   "age.hours": "{{count}}h",

@@ -62,8 +62,6 @@ export type Sections = {
     needs: { Entry },
     working: { Entry },
     recent: { Entry },
-    -- How many settled sessions there are in all, before Recent's cap.
-    recentTotal: number,
     -- How many of Catch up are unread rather than blocked.
     unread: number,
 }
@@ -75,7 +73,7 @@ local function uid(server: string, id: string): string
 end
 
 function M.empty(): Sections
-    return { needs = {}, working = {}, recent = {}, recentTotal = 0, unread = 0 }
+    return { needs = {}, working = {}, recent = {}, unread = 0 }
 end
 
 function M.emptyExtra(): Extra
@@ -89,9 +87,8 @@ type Family = {
     busy: boolean,
 }
 
--- `list` is every session the app holds, roots and subagents, across servers. `limit` caps
--- Recent; `recentTotal` says how many there were.
-function M.sections(list: { Session }, limit: number, extra: Extra): Sections
+-- `list` is every session the app holds, roots and subagents, across servers.
+function M.sections(list: { Session }, extra: Extra): Sections
     local byUid: { [string]: Session } = {}
     for _, s in list do
         byUid[uid(s.serverId, s.id)] = s
@@ -200,10 +197,7 @@ function M.sections(list: { Session }, limit: number, extra: Extra): Sections
     table.sort(settled, function(a, b)
         return older(b, a)
     end)
-    out.recentTotal = #settled
-    for i = 1, math.min(limit, #settled) do
-        table.insert(out.recent, settled[i])
-    end
+    out.recent = settled
     return out
 end
 

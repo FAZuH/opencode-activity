@@ -17,8 +17,6 @@ export type Env = {
     -- The open session's id and its parent's, so a subagent's root reads as open too.
     routed: { [string]: boolean },
     now: number,
-    expanded: boolean,
-    limit: number,
     -- The filter's text, lowercased and trimmed.
     query: string,
     filter: Editor,
@@ -54,7 +52,6 @@ export type Env = {
     decide: (b: model.Permission, decision: string) -> (),
     -- A press beside the list, where no context card shows.
     dismiss: () -> (),
-    toggleMore: () -> (),
 }
 
 -- `menu-v2`'s measures, and what the hover card's placement adds up.
@@ -63,7 +60,6 @@ local GROUP_H = 28
 -- Above a group title that follows another group.
 local GROUP_HEAD = 4
 local CARD_H = 46
-local MORE_H = 28
 local LIST_MAX_H = 520
 local WIDTH = 320
 -- The context card's width, and the room the popover always keeps for it beside the list: the
@@ -134,19 +130,6 @@ local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radi
 local CALLOUT_HEAD = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-chrome", noWrap = true, truncate = true } :: UiTextProps)
 local CALLOUT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", wrap = true, w = "full" } :: UiTextProps)
 
-local MORE = table.freeze({
-    key = "inbox-pill-more",
-    w = "full",
-    h = MORE_H,
-    pl = 12,
-    align = "center",
-    radius = 4,
-    role = "button",
-    hover = "surface-hover",
-    press = "surface-press",
-    hoverTransition = "instant",
-} :: UiBoxProps)
-local MORE_TEXT = table.freeze({ size = 13, lineHeight = 16, color = "text-weak", noWrap = true } :: UiTextProps)
 local EMPTY = table.freeze({ w = "full", h = 56, center = true } :: UiBoxProps)
 local EMPTY_TEXT = table.freeze({ size = 13, color = "text-faint" } :: UiTextProps)
 -- The filter under the list, as the Search sessions dialog draws its search: an icon and a bare
@@ -535,7 +518,7 @@ function M.render(v: View, env: Env): ui.Node
     local hovered: model.Entry? = nil
     local hoveredTop = 0
 
-    local function group(id: string, title: string, entries: { model.Entry }, total: number?)
+    local function group(id: string, title: string, entries: { model.Entry })
         local shown: { model.Entry } = {}
         for _, e in entries do
             if model.matches(e, env.query) then
@@ -546,7 +529,7 @@ function M.render(v: View, env: Env): ui.Node
             return
         end
         local first = #rows == 0
-        local after = ui.text(tostring(if env.query ~= "" then #shown else (total or #shown)), GROUP_TEXT)
+        local after = ui.text(tostring(#shown), GROUP_TEXT)
         table.insert(rows, ui.row(if first then GROUP else GROUP_NEXT, { key = `group-{id}` }, { ui.text(title, GROUP_TEXT), after }))
         y += if first then GROUP_H else GROUP_H + GROUP_HEAD
         for _, e in shown do
@@ -561,26 +544,7 @@ function M.render(v: View, env: Env): ui.Node
 
     group("catchup", I18n:T("section.catchup"), sec.needs)
     group("working", I18n:T("section.working"), sec.working)
-    local recent = sec.recent
-    if env.query == "" and not env.expanded and #recent > env.limit then
-        local capped = {}
-        for i = 1, env.limit do
-            capped[i] = recent[i]
-        end
-        recent = capped
-    end
-    group("recent", I18n:T("section.recent"), recent, sec.recentTotal)
-    if env.query == "" and sec.recentTotal > env.limit then
-        table.insert(
-            rows,
-            ui.row(MORE, {
-                label = I18n:T(if env.expanded then "less" else "more"),
-                onPress = v:Handler(function()
-                    env.toggleMore()
-                end),
-            }, { ui.text(I18n:T(if env.expanded then "less" else "more"), MORE_TEXT) })
-        )
-    end
+    group("recent", I18n:T("section.recent"), sec.recent)
     if #rows == 0 then
         table.insert(rows, ui.box(EMPTY, { ui.text(I18n:T(if env.query ~= "" then "empty.filter" else "empty"), EMPTY_TEXT) }))
     end

@@ -28,10 +28,6 @@ local TOP = 8
 -- or 8 in a narrow window (`titlebar.rs`).
 local END = 16
 local END_NARROW = 0
--- Recent shows this many before Show more, as the built-in Inbox does.
-local RECENT_LIMIT = 10
--- And at most this many after it.
-local RECENT_MAX = 60
 -- The app's own server's sessions read for their read marks and run starts.
 local READ_LIMIT = 200
 -- The most folders asked for pending questions and permissions per read.
@@ -82,7 +78,6 @@ return plugin.defineWindow(function(ctx)
     local Dialog = ctx:GetService("Dialog")
     local Toast = ctx:GetService("Toast")
 
-    local expanded = Store:Value("recentExpanded", false)
     local changed = ctx:CreateSignal()
     local filter = ctx:CreateEditor()
     local answers: { Editor } = {}
@@ -164,7 +159,7 @@ return plugin.defineWindow(function(ctx)
     -- any change, so titles and states stay current.
     local function recompute(force: boolean?)
         extra.routed = routed()
-        local nextSections = model.sections(Sessions:List({ server = "*" }), RECENT_MAX, extra)
+        local nextSections = model.sections(Sessions:List({ server = "*" }), extra)
         local nextDigest = model.digest(nextSections)
         sections = nextSections
         if force or nextDigest ~= digest or Popover:IsOpen(POPOVER) then
@@ -188,9 +183,6 @@ return plugin.defineWindow(function(ctx)
     Sessions.Changed:Connect(soon)
     Sessions.RoutedChanged:Connect(soon)
     Servers.Changed:Connect(soon)
-    expanded.Changed:Connect(function()
-        changed:Fire()
-    end)
 
     ---------------------------------------------------------------------------------------------
     -- What the app's own server adds: each session's read mark and run start, and what each
@@ -674,10 +666,9 @@ return plugin.defineWindow(function(ctx)
         render = function(v, _props)
             local ids = routed()
             local current = Sessions:Routed()
-            local more = expanded:Get() == true
             local h = hover.shown(hoverState)
             local q = query()
-            local version = `{changed:Version()}:{current and current.id or ""}:{more}:{q}:{h or ""}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
+            local version = `{changed:Version()}:{current and current.id or ""}:{q}:{h or ""}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
             return v:Memo("inbox", version, function()
                 return view.render(v, {
                     I18n = I18n,
@@ -685,8 +676,6 @@ return plugin.defineWindow(function(ctx)
                     sections = sections,
                     routed = ids,
                     now = System:Now(),
-                    expanded = more,
-                    limit = RECENT_LIMIT,
                     query = q,
                     filter = filter,
                     hovered = h,
@@ -706,9 +695,6 @@ return plugin.defineWindow(function(ctx)
                     dismiss = function()
                         hoverStep({ type = "reset" })
                         Popover:Close()
-                    end,
-                    toggleMore = function()
-                        expanded:Set(not more)
                     end,
                     answers = answers,
                     tab = tabOf,
