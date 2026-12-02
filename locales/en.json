@@ -1,7 +1,6 @@
 {
   "inbox": "Inbox",
-  "pill.title": "Inbox: {{needs}} blocked, {{working}} working",
-  "section.blocked": "Blocked",
+  "pill.title": "Inbox: {{count}} to catch up, {{working}} working",
   "section.working": "Working",
   "section.recent": "Recent",
   "waiting.permission": "Waiting for permission",
@@ -38,5 +37,6 @@
   "reply.failed": "Couldn’t send the reply",
   "answer.next": "Next",
   "answer.send": "Send",
-  "answer.question": "Question {{number}}"
+  "answer.question": "Question {{number}}",
+  "section.catchup": "Catch up"
 }

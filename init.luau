@@ -793,7 +793,7 @@ return plugin.defineWindow(function(ctx)
             local keys = Commands:Keybind(`{ctx.id}.toggle`)
             local version = `{open}:{needs}:{working}:{narrow}:{keys or ""}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
             return v:Memo("trigger", version, function()
-                local title = I18n:T("pill.title", { needs = needs, working = working })
+                local title = I18n:T("pill.title", { count = needs, working = working })
                 -- An opaque backing in the titlebar's color (the window's deep background, which
                 -- bg-weak names) hides the item's circle under the button, whose own hover wash is
                 -- translucent.
@@ -814,8 +814,8 @@ return plugin.defineWindow(function(ctx)
                         onPress = v:Handler(toggle),
                     }, {
                         ui.icon("inbox", { size = 16, color = if open then "icon-base" else "icon-weak" }),
-                        -- Something is blocked on you: a dot on the icon's corner, ringed in the
-                        -- titlebar's color so it reads apart from the tray.
+                        -- Something to catch up on (blocked or unread): a dot on the icon's corner,
+                        -- ringed in the titlebar's color so it reads apart from the tray.
                         if needs > 0
                             then ui.box({ key = "inbox-pill-dot", pin = { top = 3, right = 7 }, w = 9, h = 9, radius = 4.5, fill = "accent", border = "bg-weak", borderWidth = 1.5 })
                             else nil,

@@ -2,9 +2,9 @@
 -- The Inbox's groups, from the sessions the app holds: every root session of every connected
 -- server, sorted by what it needs from you. It mirrors the built-in Inbox layout's rules
 -- (`session/inbox/model.rs`) as far as the plugin API reaches: a permission or a question
--- anywhere in a session's subagent family puts it in Blocked, a running family puts it in
--- Working, and the rest is Recent, newest first. A finished run nobody has looked at yet is
--- unread; what a blocked session waits for comes from the server (`Extra`).
+-- anywhere in a session's subagent family blocks it, and a blocked session or one that finished
+-- since anyone looked (unread) is in Catch up; a running family is in Working, and the rest is
+-- Recent, newest first. What a blocked session waits for comes from the server (`Extra`).
 
 export type Status = "approval" | "input" | "working" | "failed" | "unread" | "idle"
 
@@ -48,6 +48,8 @@ export type Extra = {
 export type Entry = {
     session: Session,
     status: Status,
+    -- It finished (or failed) since anyone last looked at it.
+    unread: boolean,
     -- Milliseconds since the Unix epoch the row's age counts from: when it started waiting, when
     -- its run started (Working), or when it finished.
     since: number,
@@ -56,12 +58,13 @@ export type Entry = {
 }
 
 export type Sections = {
+    -- Catch up: the sessions blocked on you, then the ones you haven't seen since they finished.
     needs: { Entry },
     working: { Entry },
     recent: { Entry },
     -- How many settled sessions there are in all, before Recent's cap.
     recentTotal: number,
-    -- How many of the settled sessions are unread.
+    -- How many of Catch up are unread rather than blocked.
     unread: number,
 }
 
@@ -137,6 +140,8 @@ function M.sections(list: { Session }, limit: number, extra: Extra): Sections
 
     local out = M.empty()
     local settled: { Entry } = {}
+    -- Finished or failed since anyone last looked: Catch up, after what's blocked.
+    local unseen: { Entry } = {}
     for _, key in order do
         local f = families[key]
         local s = f.root
@@ -159,16 +164,15 @@ function M.sections(list: { Session }, limit: number, extra: Extra): Sections
         local since = if status == "working" then (busy or s.created or updated)
             elseif status == "approval" or status == "input" then updated
             else (idle or updated)
-        local e: Entry = { session = s, status = status, since = since }
+        local e: Entry = { session = s, status = status, since = since, unread = unread }
         if status == "approval" or status == "input" then
             e.blocked = if s.serverId == "local" then extra.blocked[s.id] else nil
             table.insert(out.needs, e)
         elseif status == "working" then
             table.insert(out.working, e)
+        elseif unread then
+            table.insert(unseen, e)
         else
-            if status == "unread" then
-                out.unread += 1
-            end
             table.insert(settled, e)
         end
     end
@@ -180,8 +184,15 @@ function M.sections(list: { Session }, limit: number, extra: Extra): Sections
         end
         return a.session.id < b.session.id
     end
-    -- Blocked: the longest waiting first.
+    -- Catch up: what's blocked, the longest waiting first, then what's unread, newest first.
     table.sort(out.needs, older)
+    table.sort(unseen, function(a, b)
+        return older(b, a)
+    end)
+    for _, e in unseen do
+        table.insert(out.needs, e)
+    end
+    out.unread = #unseen
     -- Working: in the order runs started, so a busy session's stream of updates doesn't
     -- reshuffle the group.
     table.sort(out.working, older)

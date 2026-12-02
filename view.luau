@@ -1,7 +1,7 @@
 --!strict
 -- The popover, in the app's dropdown look (`menu-v2`, `opencode-ui/src/popover`): a raised surface
 -- with 6 pt corners 2 pt around its rows, 4 pt row highlights, group titles as its list headers
--- (12 pt, faint) on 28 pt rows, labels 12 pt in. Its groups are Blocked, Working and Recent, each row a
+-- (12 pt, faint) on 28 pt rows, labels 12 pt in. Its groups are Catch up, Working and Recent, each row a
 -- session card that a click opens in its tab: the title with the status mark at its end, then the
 -- folder with the age, and for a blocked session what it waits for. The open session's card is
 -- tinted as a selected row. Under the list, a hairline and the filter; beside it, while the pointer rests on a
@@ -98,7 +98,6 @@ local GROUP = table.freeze({ w = "full", h = GROUP_H, pl = 12, pr = 6, gap = 6, 
 local GROUP_NEXT = table.freeze({ w = "full", h = GROUP_H + GROUP_HEAD, pt = GROUP_HEAD, pl = 12, pr = 6, gap = 6, align = "center" } :: UiBoxProps)
 -- A group's title: Desktop's list header, 12 pt on 18, faint (`popover::HEADER`).
 local GROUP_TEXT = table.freeze({ size = 12, lineHeight = 18, color = "text-faint", noWrap = true } :: UiTextProps)
-local ALERT_DOT = table.freeze({ w = 6, h = 6, radius = 3, fill = "status-danger" } :: UiBoxProps)
 
 local CARD = table.freeze({
     w = "full",
@@ -545,7 +544,7 @@ function M.render(v: View, env: Env): ui.Node
     local hovered: model.Entry? = nil
     local hoveredTop = 0
 
-    local function group(id: string, title: string, entries: { model.Entry }, total: number?, alert: boolean?)
+    local function group(id: string, title: string, entries: { model.Entry }, total: number?)
         local shown: { model.Entry } = {}
         for _, e in entries do
             if model.matches(e, env.query) then
@@ -556,7 +555,7 @@ function M.render(v: View, env: Env): ui.Node
             return
         end
         local first = #rows == 0
-        local after = if alert then ui.box(ALERT_DOT) else ui.text(tostring(if env.query ~= "" then #shown else (total or #shown)), GROUP_TEXT)
+        local after = ui.text(tostring(if env.query ~= "" then #shown else (total or #shown)), GROUP_TEXT)
         table.insert(rows, ui.row(if first then GROUP else GROUP_NEXT, { key = `group-{id}` }, { ui.text(title, GROUP_TEXT), after }))
         y += if first then GROUP_H else GROUP_H + GROUP_HEAD
         for _, e in shown do
@@ -569,7 +568,7 @@ function M.render(v: View, env: Env): ui.Node
         end
     end
 
-    group("blocked", I18n:T("section.blocked"), sec.needs, nil, true)
+    group("catchup", I18n:T("section.catchup"), sec.needs)
     group("working", I18n:T("section.working"), sec.working)
     local recent = sec.recent
     if env.query == "" and not env.expanded and #recent > env.limit then
