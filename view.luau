@@ -21,11 +21,15 @@ export type Env = {
     -- The filter's text, lowercased and trimmed.
     query: string,
     filter: Editor,
-    -- The hovered card's key, `<server>:<id>`.
+    -- The card whose context shows, `<server>:<id>`.
     hovered: string?,
     serverName: (serverId: string) -> string,
     open: (entry: model.Entry) -> (),
     hover: (entry: model.Entry, entered: boolean) -> (),
+    -- The pointer entered or left the context card.
+    hoverCard: (entered: boolean) -> (),
+    -- A press beside the list, where no context card shows.
+    dismiss: () -> (),
     toggleMore: () -> (),
 }
 
@@ -38,6 +42,12 @@ local CARD_H = 46
 local MORE_H = 28
 local LIST_MAX_H = 520
 local WIDTH = 320
+-- The context card's width, and the room the popover always keeps for it beside the list: the
+-- popover never changes size as the card comes and goes, so nothing in it moves.
+local HOVER_W = 280
+local HOVER_GAP = 6
+-- The filter row and the hairline over it.
+local FOOT_H = 37
 -- About how many characters of the callout's text fit on its line, and the most it shows.
 local CALLOUT_CHARS = 44
 local CALLOUT_MAX = 84
@@ -127,7 +137,7 @@ local SEARCH = table.freeze({ key = "inbox-pill-search", w = "full", h = 36, pl 
 
 local HOVER = table.freeze({
     key = "inbox-pill-hover",
-    w = 280,
+    w = HOVER_W,
     px = 12,
     py = 10,
     gap = 2,
@@ -145,9 +155,6 @@ local HOVER_OPT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-
 local HOVER_DIR = table.freeze({ size = 11, lineHeight = 14, color = "text-faint", mono = true, mt = 8, noWrap = true, truncate = true } :: UiTextProps)
 local BADGE = table.freeze({ px = 6, h = 18, radius = 4, fill = "surface-3", align = "center" } :: UiBoxProps)
 local BADGE_TEXT = table.freeze({ size = 11, weight = "medium", lineHeight = 14, color = "text-chrome", noWrap = true } :: UiTextProps)
--- Keeps the hover card's place beside the list while no card is hovered, so the list never moves
--- to another parent (a click landing as it did would be lost).
-local NO_HOVER = table.freeze({ key = "inbox-pill-hover-slot", w = 0, h = 0 } :: UiBoxProps)
 
 local M = {}
 
@@ -274,6 +281,25 @@ local function badge(I18n: I18nService, e: model.Entry): ui.Node
     return ui.row(BADGE, { ui.text(I18n:T(name), BADGE_TEXT) })
 end
 
+-- About how tall the context card draws, so it can stay inside the popover's height.
+local function hovercardHeight(e: model.Entry): number
+    local lines = function(text: string, chars: number): number
+        return math.max(1, math.ceil((utf8.len(text) or #text) / chars))
+    end
+    local h = 10 + lines(e.session.title, 30) * 18 + 16 + 8 + 14 + 8 + 10
+    local blocked = e.blocked
+    if waits(e) and blocked then
+        h += lines(blocked.text, 40) * 17
+        for _, o in blocked.options do
+            h += 2 + 8 + lines(o, 36) * 16
+        end
+        h += if #blocked.options > 0 then 6 else 0
+    else
+        h += 17
+    end
+    return h
+end
+
 local function hovercard(env: Env, e: model.Entry): ui.Node
     local I18n = env.I18n
     local s = e.session
@@ -380,12 +406,33 @@ function M.render(v: View, env: Env): ui.Node
             }),
         }),
     })
-    -- The hover card beside the list, level with the hovered card while it fits.
+    -- The context card, pinned in the room kept beside the list: level with the card it tells about,
+    -- kept inside the popover's height.
+    local listH = math.min(y + INSET, LIST_MAX_H) + FOOT_H
     local h = hovered
-    local beside = if h
-        then ui.box({ key = "inbox-pill-hover-slot", pt = math.max(0, math.min(hoveredTop, LIST_MAX_H - 140)) }, { hovercard(env, h) })
-        else ui.box(NO_HOVER)
-    return ui.row({ key = "inbox-pill-root", gap = 6, align = "start" }, { beside, list })
+    local slot: { ui.Node } = {}
+    if h then
+        local top = math.max(0, math.min(hoveredTop, listH - hovercardHeight(h)))
+        table.insert(slot, ui.box({
+            key = "inbox-pill-hover-pin",
+            pin = { top = top, right = 0 },
+            onHover = v:Handler(function(ev)
+                env.hoverCard(ev.entered == true)
+            end),
+            onPress = v:Handler(function()
+                env.open(h)
+            end),
+        }, { hovercard(env, h) }))
+    end
+    local beside = ui.box({
+        key = "inbox-pill-hover-slot",
+        w = HOVER_W,
+        h = "full",
+        onPress = v:Handler(function()
+            env.dismiss()
+        end),
+    }, slot)
+    return ui.row({ key = "inbox-pill-root", gap = HOVER_GAP, align = "start" }, { beside, list })
 end
 
 return M

@@ -15,6 +15,7 @@ local plugin = require("@opencode/plugin")
 local ui = require("@opencode/ui")
 local model = require("@self/model")
 local view = require("@self/view")
+local hover = require("@self/hover")
 
 local ITEM = "inbox"
 local POPOVER = "inbox"
@@ -78,8 +79,23 @@ return plugin.defineWindow(function(ctx)
     local sections = model.empty()
     local extra = model.emptyExtra()
     local digest = ""
-    -- The card the pointer rests on, `<server>:<id>`.
-    local hovered: string? = nil
+    -- Which card's context shows beside the list (`hover.luau`).
+    local hoverState = hover.initial
+    local hoverStep: (event: hover.Event) -> ()
+    hoverStep = function(event)
+        local next, effects = hover.step(hoverState, event)
+        hoverState = next
+        for _, effect in effects do
+            if effect.type == "redraw" then
+                changed:Fire()
+            else
+                local token = effect.token
+                task.delay(effect.seconds, function()
+                    hoverStep({ type = "timer", token = token })
+                end)
+            end
+        end
+    end
 
     local function routed(): { [string]: boolean }
         local ids: { [string]: boolean } = {}
@@ -311,7 +327,7 @@ return plugin.defineWindow(function(ctx)
 
     local function toggle()
         local opening = not Popover:IsOpen(POPOVER)
-        hovered = nil
+        hoverStep({ type = "reset" })
         if opening then
             filter:SetText("")
             recompute(true)
@@ -334,7 +350,7 @@ return plugin.defineWindow(function(ctx)
     end
 
     local function open(e: model.Entry)
-        hovered = nil
+        hoverStep({ type = "reset" })
         Tabs:Open({ server = e.session.serverId, sessionId = e.session.id })
         Popover:Close()
     end
@@ -358,7 +374,7 @@ return plugin.defineWindow(function(ctx)
     end
 
     filter.Changed:Connect(function()
-        hovered = nil
+        hoverStep({ type = "reset" })
         changed:Fire()
     end)
     filter.Submitted:Connect(function()
@@ -385,7 +401,7 @@ return plugin.defineWindow(function(ctx)
             local ids = routed()
             local current = Sessions:Routed()
             local more = expanded:Get() == true
-            local h = hovered
+            local h = hover.shown(hoverState)
             local q = query()
             local version = `{changed:Version()}:{current and current.id or ""}:{more}:{q}:{h or ""}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
             return v:Memo("inbox", version, function()
@@ -403,15 +419,14 @@ return plugin.defineWindow(function(ctx)
                     open = open,
                     hover = function(e, entered)
                         local key = view.key(e)
-                        if entered then
-                            if hovered ~= key then
-                                hovered = key
-                                changed:Fire()
-                            end
-                        elseif hovered == key then
-                            hovered = nil
-                            changed:Fire()
-                        end
+                        hoverStep(if entered then { type = "entered", key = key } else { type = "left", key = key })
+                    end,
+                    hoverCard = function(entered)
+                        hoverStep(if entered then { type = "card.entered" } else { type = "card.left" })
+                    end,
+                    dismiss = function()
+                        hoverStep({ type = "reset" })
+                        Popover:Close()
                     end,
                     toggleMore = function()
                         expanded:Set(not more)
