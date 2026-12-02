@@ -28,8 +28,9 @@ local TOP = 8
 -- or 8 in a narrow window (`titlebar.rs`).
 local END = 16
 local END_NARROW = 0
--- The app's own server's sessions read for their read marks and run starts.
-local READ_LIMIT = 200
+-- The app's own server's live sessions (not archived) read for which still exist, their read
+-- marks and run starts.
+local READ_LIMIT = 500
 -- The most folders asked for pending questions and permissions per read.
 local MAX_DIRS = 40
 -- Fields for typed answers on the reply card: one per question that takes one, reused across cards.
@@ -259,15 +260,20 @@ return plugin.defineWindow(function(ctx)
     end
 
     local function readOnce()
-        local json = get(`/api/session?limit={READ_LIMIT}&order=desc`)
+        local at = System:Now()
+        local json = get(`/api/session?limit={READ_LIMIT}&order=desc&archived=false`)
         if type(json) ~= "table" or type(json.data) ~= "table" then
             return
         end
         local reads: { [string]: model.Read } = {}
         local parents: { [string]: string } = {}
+        local ids: { [string]: boolean } = {}
+        local cutoff = math.huge
         for _, s in json.data do
             if type(s) == "table" and type(s.id) == "string" then
                 local t = if type(s.time) == "table" then s.time else {}
+                ids[s.id] = true
+                cutoff = math.min(cutoff, num(t.updated) or cutoff)
                 reads[s.id] = { idle = num(t.idle), viewed = num(t.viewed), busy = num(t.busy) }
                 if type(s.parentID) == "string" then
                     parents[s.id] = s.parentID
@@ -275,6 +281,7 @@ return plugin.defineWindow(function(ctx)
             end
         end
         extra.reads = reads
+        extra.live = { ids = ids, at = at, complete = #json.data < READ_LIMIT, cutoff = if cutoff == math.huge then 0 else cutoff }
         recompute()
 
         -- Up a session's parents to its family's root.

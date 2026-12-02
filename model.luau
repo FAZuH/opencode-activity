@@ -4,7 +4,8 @@
 -- (`session/inbox/model.rs`) as far as the plugin API reaches: a permission or a question
 -- anywhere in a session's subagent family blocks it, and a blocked session or one that finished
 -- since anyone looked (unread) is in Catch up; a running family is in Working, and the rest is
--- Recent, newest first. What a blocked session waits for comes from the server (`Extra`).
+-- Recent, newest first. What a blocked session waits for comes from the server (`Extra`), and
+-- so does which sessions are archived or deleted, which never show.
 
 export type Status = "approval" | "input" | "working" | "failed" | "unread" | "idle"
 
@@ -36,9 +37,22 @@ export type Blocked = Question | Permission
 -- someone last looked at it, and when its current run started (ms since the Unix epoch).
 export type Read = { idle: number?, viewed: number?, busy: number? }
 
+-- The app's own server's sessions that are neither archived nor deleted, as of a read: the app
+-- keeps holding sessions after they're archived or deleted, so its list alone can't say.
+export type Live = {
+    ids: { [string]: boolean },
+    -- When the read began: a session made since isn't in it yet.
+    at: number,
+    -- The read held every live session; else it held those updated since `cutoff` only.
+    complete: boolean,
+    cutoff: number,
+}
+
 export type Extra = {
     -- By session id, the app's own server's sessions only.
     reads: { [string]: Read },
+    -- Nil until the first read.
+    live: Live?,
     -- By root session id: what each blocked family waits for.
     blocked: { [string]: Blocked },
     -- The open session's id and its parent's: it is being read, so it is never unread.
@@ -88,6 +102,18 @@ type Family = {
 }
 
 -- `list` is every session the app holds, roots and subagents, across servers.
+-- An archived or deleted session of the app's own server, as far as the last read knows.
+local function gone(s: Session, live: Live?): boolean
+    if live == nil or s.serverId ~= "local" or live.ids[s.id] then
+        return false
+    end
+    -- Made after the read (a little slack for the server's clock).
+    if (s.created or 0) > live.at - 5000 then
+        return false
+    end
+    return live.complete or (s.updated or s.created or 0) >= live.cutoff
+end
+
 function M.sections(list: { Session }, extra: Extra): Sections
     local byUid: { [string]: Session } = {}
     for _, s in list do
@@ -115,8 +141,9 @@ function M.sections(list: { Session }, extra: Extra): Sections
     local order: { string } = {}
     for _, s in list do
         local root = rootOf(s)
-        -- A subagent whose root the app doesn't hold has no row of its own.
-        if root.parentId == nil then
+        -- A subagent whose root the app doesn't hold has no row of its own; an archived or
+        -- deleted session has none either.
+        if root.parentId == nil and not gone(root, extra.live) then
             local key = uid(root.serverId, root.id)
             local f = families[key]
             if f == nil then
