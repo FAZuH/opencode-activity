@@ -65,6 +65,51 @@ Rows, answers and the card are labelled for screen readers.
 
 Requires Rune with plugin contract 1.15.
 
+## Install with an agent
+
+Paste this to your coding agent:
+
+> Install the Opencode Activity plugin for OpenCode (Rune) from
+> https://github.com/joelbqz/opencode-activity, following the "Install with an agent" steps in its
+> README.
+
+### Steps for agents
+
+1. **Find Rune's data folder.** It's the folder that holds `opencode.sqlite`:
+
+   | Platform | Folder |
+   | --- | --- |
+   | macOS | `~/Library/Application Support/rune-opencode` |
+   | Windows | `%APPDATA%\rune-opencode` |
+   | Linux | `$XDG_DATA_HOME/rune-opencode`, usually `~/.local/share/rune-opencode` |
+
+   Stable and beta builds use `rune-opencode.stable` and `rune-opencode.beta` instead. If more
+   than one exists, ask the user which Rune they run.
+2. **Clone the repo into `plugins/inbox-pill` inside that folder.** The folder name must be the
+   plugin's id, `inbox-pill`. The repo is private, so clone it with credentials that can read it:
+
+   ```sh
+   DATA="$HOME/Library/Application Support/rune-opencode"   # the folder from step 1
+   mkdir -p "$DATA/plugins"
+   gh repo clone joelbqz/opencode-activity "$DATA/plugins/inbox-pill"
+   ```
+
+   If `plugins/inbox-pill` already exists, check it's this repo (`git -C … remote -v`) and run
+   `git -C "$DATA/plugins/inbox-pill" pull` instead.
+3. **Check it.** `$DATA/plugins/inbox-pill/plugin.toml` should exist with `id = "inbox-pill"`.
+4. **Hand over to the user.** An agent can't finish the install. Tell the user to:
+   - quit Rune (⌘Q) and reopen it, since Rune only loads plugins at launch;
+   - click **Enable** when Rune asks about Opencode Activity;
+   - use the **Top tabs** layout (see [Top tabs only](#top-tabs-only)).
+
+Don't edit files inside the installed folder: Rune asks the user to enable the plugin again after
+any change to its files.
+
+**Updating:** `git -C "$DATA/plugins/inbox-pill" pull`, then the user restarts Rune and clicks
+**Enable** again.
+
+**Uninstalling:** delete `$DATA/plugins/inbox-pill` and restart Rune.
+
 ## Files
 
 | File | What it does |
