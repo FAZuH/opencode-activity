@@ -1,0 +1,10 @@
+#:schema .types/plugin.schema.json
+id = "inbox-pill"
+name = "Inbox pill"
+version = "0.1.0"
+contract = "1.15"
+description = "Puts the Inbox in the titlebar for the Top tabs layout: what needs you, what's working, and recent sessions"
+
+# Whether Recent shows past its first 10 rows.
+[[stores]]
+name = "recentExpanded"
