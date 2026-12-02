@@ -11,6 +11,10 @@
 -- in icon-weak, the hover and pressed washes). The titlebar item stays, with no label, under the
 -- button: it keeps the tab strip from running under it.
 
+-- Keyboard: the popover opens on Filter; ↓ and ↑ go to the first and last row, the list is one Tab
+-- stop that ↑ ↓ Home End move through and Return opens, ← on a blocked row goes into its reply
+-- card (its answers take ↑ ↓ and Space or Return, Tab reaches the typed answer and Send), and
+-- Escape or → goes back to the row.
 local plugin = require("@opencode/plugin")
 local ui = require("@opencode/ui")
 local model = require("@self/model")
@@ -466,6 +470,20 @@ return plugin.defineWindow(function(ctx)
         return (string.gsub(text, "^%s+", ""))
     end
 
+    -- The rows the filter leaves, in order.
+    local function visible(): { model.Entry }
+        local q = query()
+        local out: { model.Entry } = {}
+        for _, group in { sections.needs, sections.working, sections.recent } do
+            for _, e in group do
+                if model.matches(e, q) then
+                    table.insert(out, e)
+                end
+            end
+        end
+        return out
+    end
+
     -- The first card the filter leaves, for Enter.
     local function first(): model.Entry?
         local q = query()
@@ -482,6 +500,18 @@ return plugin.defineWindow(function(ctx)
     filter.Changed:Connect(function()
         hoverStep({ type = "reset" })
         changed:Fire()
+    end)
+    -- ↓ from Filter to the first row, ↑ to the last (Filter sits under the list); from there the
+    -- list's focus group moves between rows.
+    local function focusRow(e: model.Entry)
+        Layout:Focus(`row-{view.key(e)}`)
+    end
+    filter.KeyPressed:Connect(function(name: string)
+        local rows = visible()
+        local e = if name == "ArrowDown" then rows[1] elseif name == "ArrowUp" then rows[#rows] else nil
+        if e then
+            focusRow(e)
+        end
     end)
     filter.Submitted:Connect(function()
         local e = first()
@@ -599,6 +629,10 @@ return plugin.defineWindow(function(ctx)
         end
     end
 
+    -- Defined with the keyboard's card handling below: the question moved on, so its answers take
+    -- the keyboard if it was in the card.
+    local followCard: (b: model.Question) -> ()
+
     local function pick(b: model.Question, f: model.Field, value: string)
         if sending.kind == "sending" then
             return
@@ -617,6 +651,7 @@ return plugin.defineWindow(function(ctx)
         -- One answer to pick: on to the next question, as Rune's dock goes on.
         if f.kind ~= "multi" and tabOf(b) < #b.fields then
             tabs[b.id] = tabOf(b) + 1
+            followCard(b)
         end
         changed:Fire()
     end
@@ -624,6 +659,7 @@ return plugin.defineWindow(function(ctx)
     local function advance(b: model.Question)
         if tabOf(b) < #b.fields then
             setTab(b, tabOf(b) + 1)
+            followCard(b)
         else
             submit(b)
         end
@@ -657,6 +693,78 @@ return plugin.defineWindow(function(ctx)
             local b = shownQuestion()
             if b then
                 advance(b)
+            end
+        end)
+    end
+
+    -- The keyboard in the reply card: ← on a blocked row opens its card and moves in, to its answers
+    -- (or its answer field, or Allow once); Escape or → goes back to the row. While it's in, the card
+    -- follows the questions: the next one's answers take the keyboard.
+    local keyboardIn: string? = nil
+    local function entryOf(key: string): model.Entry?
+        for _, e in sections.needs do
+            if view.key(e) == key then
+                return e
+            end
+        end
+        return nil
+    end
+    local function focusCard(e: model.Entry)
+        local b = e.blocked
+        task.delay(0.05, function()
+            if keyboardIn ~= view.key(e) then
+                return
+            end
+            if b and b.kind == "permission" then
+                Layout:Focus("perm-once")
+            elseif b and b.kind == "question" then
+                local f = b.fields[tabOf(b)]
+                if f and #reply.options(f, I18n) > 0 then
+                    Layout:Focus("ans-options")
+                elseif f and reply.typable(f) then
+                    focusOnly(answers[typedIndex(b, f)])
+                else
+                    Layout:Focus("inbox-pill-hover")
+                end
+            else
+                Layout:Focus("inbox-pill-hover")
+            end
+        end)
+    end
+    local function enterCard(e: model.Entry)
+        local key = view.key(e)
+        hoverStep({ type = "entered", key = key, blocked = true })
+        hoverStep({ type = "card.entered" })
+        keyboardIn = key
+        changed:Fire()
+        focusCard(e)
+    end
+    local function leaveCard(e: model.Entry)
+        keyboardIn = nil
+        hoverStep({ type = "reset" })
+        changed:Fire()
+        task.delay(0.05, function()
+            focusRow(e)
+        end)
+    end
+    -- The question moved on (a pick, Next, a step): its answers take the keyboard if it was in.
+    followCard = function(b: model.Question)
+        if keyboardIn == nil then
+            return
+        end
+        local e = entryOf(keyboardIn)
+        if e and e.blocked and e.blocked.id == b.id then
+            focusCard(e)
+        end
+    end
+    for _, field in answers do
+        field.KeyPressed:Connect(function(name: string)
+            if name == "Escape" then
+                local key = hover.shown(hoverState)
+                local e = if key then entryOf(key) else nil
+                if e then
+                    leaveCard(e)
+                end
             end
         end)
     end
@@ -695,6 +803,9 @@ return plugin.defineWindow(function(ctx)
                     serverName = serverName,
                     open = open,
                     hover = function(e, entered)
+                        if entered and keyboardIn ~= nil and keyboardIn ~= view.key(e) and not locked() then
+                            keyboardIn = nil
+                        end
                         local key = view.key(e)
                         if not entered then
                             hoverStep({ type = "left", key = key })
@@ -724,10 +835,12 @@ return plugin.defineWindow(function(ctx)
                         return top
                     end,
                     focusAnswer = focusOnly,
-                    keepFocus = function()
-                        focusOnly(lastFocused)
+                    keepFocus = function(field: Editor?)
+                        focusOnly(field or lastFocused)
                         changed:Fire()
                     end,
+                    enterCard = enterCard,
+                    leaveCard = leaveCard,
                     draft = draftOf,
                     answer = function(b)
                         return reply.answer(b.fields, draftOf(b))

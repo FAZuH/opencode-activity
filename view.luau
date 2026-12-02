@@ -50,8 +50,13 @@ export type Env = {
     decide: (b: model.Permission, decision: string) -> (),
     -- A press beside the list, where no context card shows.
     dismiss: () -> (),
-    -- A press on the card off its controls: the keyboard back to the field that had it.
-    keepFocus: () -> (),
+    -- A press on the card off its controls: the keyboard to its answer field when it has one, else
+    -- back to the field that had it.
+    keepFocus: (field: Editor?) -> (),
+    -- ← on a blocked row: its reply card, with the keyboard in it.
+    enterCard: (e: model.Entry) -> (),
+    -- Escape or → in the reply card: the keyboard back to its row.
+    leaveCard: (e: model.Entry) -> (),
 }
 
 -- `menu-v2`'s measures, and what the hover card's placement adds up.
@@ -95,7 +100,23 @@ local GROUP_NEXT = table.freeze({ w = "full", h = GROUP_H + GROUP_HEAD, pt = GRO
 -- regular, faint.
 local GROUP_TEXT = table.freeze({ size = 13, lineHeight = 18, color = "text-faint", noWrap = true } :: UiTextProps)
 
+-- The lit fill of a row or an answer, under its content: while the pointer is on it, or the
+-- keyboard is (a focus group draws no focus ring), as Rune's menus light their rows. Its row is a
+-- hover group, which shows it.
+local LIT = table.freeze({
+    key = "lit",
+    pin = { top = 0, left = 0, right = 0, bottom = 0 },
+    radius = 4,
+    fill = "surface-hover",
+    revealOnHover = true,
+    -- Shows and goes at once, as the rest of the reply card does.
+    enter = "none",
+    exit = "none",
+} :: any) :: UiBoxProps
+
+-- A session's row: a frame, so a blocked one takes ← into its reply card.
 local CARD = table.freeze({
+    direction = "col",
     w = "full",
     pl = 12,
     pr = 10,
@@ -103,8 +124,9 @@ local CARD = table.freeze({
     gap = 2,
     radius = 4,
     role = "button",
+    hoverGroup = true,
     hoverTransition = "instant",
-} :: UiBoxProps)
+} :: UiFrameProps)
 local LINE1 = table.freeze({ w = "full", h = 16, gap = 8, align = "center" } :: UiBoxProps)
 local LINE2 = table.freeze({ w = "full", h = 16, gap = 8, align = "center" } :: UiBoxProps)
 local function textStyle(size: number, color: Color, weight: FontWeight?, opacity: number?): UiTextProps
@@ -128,7 +150,7 @@ local TITLE = textStyle(13, "text-chrome", "medium")
 local LINE = textStyle(13, "text-weak")
 local AGE = table.freeze({ size = 13, lineHeight = 16, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
 -- What a blocked card waits for, in an outlined box.
-local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, border = "border-weak" } :: UiBoxProps)
+local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, fill = "surface-2", border = "border-weak" } :: UiBoxProps)
 local CALLOUT_HEAD = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-chrome", noWrap = true, truncate = true } :: UiTextProps)
 local CALLOUT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", wrap = true, w = "full" } :: UiTextProps)
 
@@ -136,7 +158,8 @@ local EMPTY = table.freeze({ w = "full", h = 56, center = true } :: UiBoxProps)
 local EMPTY_TEXT = table.freeze({ size = 13, color = "text-faint" } :: UiTextProps)
 -- The filter under the list, as the Search sessions dialog draws its search: an icon and a bare
 -- field, a hairline between it and the list.
-local SEARCH = table.freeze({ key = "inbox-pill-search", w = "full", h = 36, pl = 14, pr = 10, gap = 8, align = "center" } :: UiBoxProps)
+local SEARCH_H = 36
+local SEARCH = table.freeze({ key = "inbox-pill-search", w = "full", h = SEARCH_H, pl = 14, pr = 10, gap = 8, align = "center" } :: UiBoxProps)
 
 -- Rune fades each node in as it appears and out as it goes (its default presence transition),
 -- every node on its own. The reply card shows, changes and goes at once, so every node in it opts
@@ -148,25 +171,40 @@ local function now<T>(props: T): T
     return table.freeze(t) :: any
 end
 
+-- A frame's props: its style with this draw's own (a frame takes one props table).
+local function with<T>(style: T, props: { [string]: any }): T
+    local t = table.clone(style :: any)
+    for k, value in props do
+        t[k] = value
+    end
+    return t :: any
+end
+
 -- The reply card, in the popover's own look (its surface, 6 pt corners and shadow, rows 2 pt in
 -- with 4 pt highlights, labels 12 pt in): the question as its heading with the progress at its
 -- end, its answers as rows, and under a hairline, as the Filter row sits, the typed answer
 -- with the next or send button.
 local HOVER = now({
     key = "inbox-pill-hover",
+    direction = "col",
+    role = "group",
+    -- Back to the row it answers: Escape, or → toward the list.
+    keys = { "Escape", "ArrowRight" },
     w = HOVER_W,
     maxH = LIST_MAX_H + FOOT_H,
     radius = INSET + 4,
     fill = "surface-1",
     shadow = "floating",
     clip = true,
-} :: UiBoxProps)
+} :: UiFrameProps)
 local BODY = now({ w = "full", pad = INSET, scrollY = true, shrink = true, minH = 0 } :: UiBoxProps)
 local HEADER = now({ w = "full", pl = 12, pr = 2, pt = 4, pb = 4, gap = 8, align = "start" } :: UiBoxProps)
 local HEADING = now({ size = 13, weight = "medium", lineHeight = 18, color = "text-chrome", wrap = true, grow = 1, shrink = true, minW = 0, pt = 3, dir = "auto" } :: UiTextProps)
 local ACTIONS = now({ gap = 4, align = "center" } :: UiBoxProps)
 local SEGMENTS = now({ gap = 2, align = "center" } :: UiBoxProps)
 local SEGMENT = now({ w = 20, h = 20, radius = 4, center = true, role = "button", hover = "surface-hover", hoverTransition = "instant" } :: UiBoxProps)
+-- The answers: one Tab stop, ↑ and ↓ between them, Space or Return to pick.
+local OPTIONS = now({ key = "ans-options", direction = "col", w = "full", role = "list", focusGroup = true } :: UiFrameProps)
 local OPTION = now({ w = "full", minH = 32, pl = 12, pr = 10, py = 6, gap = 10, radius = 4, role = "button", hoverTransition = "instant" } :: UiBoxProps)
 local MARK_SLOT = now({ w = 16, h = 18, center = true } :: UiBoxProps)
 local OPTION_TEXTS = now({ grow = 1, shrink = true, minW = 0, gap = 1 } :: UiBoxProps)
@@ -253,6 +291,30 @@ local function cardHeight(e: model.Entry): number
     return CARD_H + 4 + 6 + 16 + (if lines > 0 then 1 + lines * 16 else 0) + 6
 end
 
+-- What a row reads as: its title, what it waits for (or its state), its folder and its age.
+local function rowLabel(env: Env, e: model.Entry, title: string): string
+    local I18n = env.I18n
+    local parts = { title }
+    if e.status == "approval" or e.status == "input" then
+        table.insert(parts, I18n:T(if e.status == "approval" then "waiting.permission" else "waiting.answer"))
+        local text = calloutText(e)
+        if text then
+            table.insert(parts, text)
+        end
+    elseif e.status == "working" then
+        table.insert(parts, I18n:T("badge.working"))
+    elseif e.status == "failed" then
+        table.insert(parts, I18n:T("badge.failed"))
+    elseif e.unread then
+        table.insert(parts, I18n:T("badge.unread"))
+    end
+    table.insert(parts, model.folder(e.session.directory))
+    if e.status ~= "working" then
+        table.insert(parts, age(I18n, env.now - e.since))
+    end
+    return table.concat(parts, ", ")
+end
+
 local function card(v: View, env: Env, e: model.Entry): ui.Node
     local s = e.session
     local I18n = env.I18n
@@ -268,7 +330,7 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
     if e.status ~= "working" then
         table.insert(foot, ui.text(age(I18n, env.now - e.since), AGE))
     end
-    local kids: { ui.Node } = { ui.row(LINE1, head), ui.row(LINE2, foot) }
+    local kids: { ui.Node } = { ui.box(LIT), ui.row(LINE1, head), ui.row(LINE2, foot) }
     if waits(e) then
         local heading = I18n:T(if e.status == "approval" then "waiting.permission" else "waiting.answer")
         local text = calloutText(e)
@@ -278,11 +340,11 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
         end
         table.insert(kids, ui.col(CALLOUT, body))
     end
-    return ui.col(CARD, {
+    return ui.frame(with(CARD, {
         key = `row-{M.key(e)}`,
-        label = title,
+        label = rowLabel(env, e, title),
+        -- A fill, not `selected`: a selected-capable row draws no focus ring.
         fill = if on then "surface-selected" else nil,
-        hover = if on then nil else "surface-hover",
         press = "surface-press",
         onPress = v:Handler(function()
             env.open(e)
@@ -290,7 +352,14 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
         onHover = v:Handler(function(ev)
             env.hover(e, ev.entered == true)
         end),
-    }, kids)
+        -- ← on a blocked row: into its reply card, which sits on that side.
+        keys = if waits(e) then { "ArrowLeft" } else nil,
+        onKey = if waits(e)
+            then v:Handler(function()
+                env.enterCard(e)
+            end)
+            else nil,
+    }), kids)
 end
 
 local function lines(text: string, chars: number): number
@@ -356,7 +425,7 @@ local function questionBody(v: View, env: Env, b: model.Question, kids: { ui.Nod
             local done = env.answered(b, g)
             table.insert(segments, ui.box(SEGMENT, {
                 key = `ans-seg-{i}`,
-                label = I18n:T("answer.question", { number = i }),
+                label = I18n:T(if i == tab then "answer.question.current" else "answer.question", { number = i, total = #b.fields }),
                 onPress = v:Handler(function()
                     env.setTab(b, i)
                 end),
@@ -380,19 +449,24 @@ local function questionBody(v: View, env: Env, b: model.Question, kids: { ui.Nod
         end
         table.insert(options, ui.row(OPTION, {
             key = `ans-{f.key}-{o.value}`,
-            label = o.label,
+            -- Assistive tech doesn't read a button's selected state, so the label says it.
+            label = if on then I18n:T("answer.picked", { label = o.label }) else o.label,
+            -- Buttons (Rune moves a radio group's pick with its focus, and a pick here goes on to the
+            -- next question), picked by their fill and label: a selected-capable row draws no focus
+            -- ring.
+            role = "button",
             disabled = busy,
             align = if o.description then "start" else "center",
             fill = if on then "surface-3" else nil,
-            hover = if on then nil else "surface-hover",
+            hoverGroup = true,
             press = "surface-press",
             onPress = v:Handler(function()
                 env.pick(b, f, o.value)
             end),
-        }, { mark(multi, on, busy and sending.choice == `{f.key}={o.value}`), ui.col(OPTION_TEXTS, texts) }))
+        }, { ui.box(LIT), mark(multi, on, busy and sending.choice == `{f.key}={o.value}`), ui.col(OPTION_TEXTS, texts) }))
     end
-    for _, option in options do
-        table.insert(kids, option)
+    if #options > 0 then
+        table.insert(kids, ui.frame(OPTIONS, options))
     end
 
     -- The bar: the typed answer and the next or send button. A single question answered with one
@@ -414,12 +488,11 @@ local function questionBody(v: View, env: Env, b: model.Question, kids: { ui.Nod
             minW = 0,
             h = 28,
             align = "center",
-            onPress = v:Handler(function()
-                env.focusAnswer(field)
-            end),
         }), {
             ui.field(now({
                 key = `ans-typed-{f.key}`,
+                -- Escape: back to the row (the editor's `KeyPressed`).
+                keys = { "Escape" },
                 editor = field,
                 variant = "bare",
                 placeholder = I18n:T(if f.kind == "number" then "answer.number" elseif #f.options > 0 then "answer.custom" else "answer.text"),
@@ -461,7 +534,18 @@ local function questionBody(v: View, env: Env, b: model.Question, kids: { ui.Nod
         })),
         glyph,
     }))
-    table.insert(foot, ui.row(BAR, { justify = if field then nil else "end" }, bar))
+    -- A press anywhere on the bar but its button types into the field: its padding is part of it.
+    table.insert(foot, ui.row(BAR, {
+        justify = if field then nil else "end",
+        onPress = if field
+            then v:Handler(function()
+                env.focusAnswer(field)
+            end)
+            else nil,
+        -- Pressable, but no control of its own: not a Tab stop.
+        role = "group",
+        focusable = false,
+    }, bar))
 end
 
 local function permissionBody(v: View, env: Env, b: model.Permission, kids: { ui.Node }, foot: { ui.Node })
@@ -497,6 +581,19 @@ local function permissionBody(v: View, env: Env, b: model.Permission, kids: { ui
         answer("always", "permission.always", "neutral"),
         answer("once", "permission.once", "primary"),
     }))
+end
+
+-- The answer field of the question a blocked entry's card shows, when it takes typing.
+local function typedField(env: Env, e: model.Entry): Editor?
+    local b = e.blocked
+    if b == nil or b.kind ~= "question" then
+        return nil
+    end
+    local f = b.fields[env.tab(b)]
+    if f == nil or not reply.typable(f) then
+        return nil
+    end
+    return env.answers[env.typedIndex(b, f)]
 end
 
 -- The reply card of a blocked session: the question with its answers, or the permission request
@@ -536,7 +633,13 @@ local function hovercard(v: View, env: Env, e: model.Entry): ui.Node
             table.insert(parts, node)
         end
     end
-    return ui.col(HOVER, parts)
+    local title = if e.session.title ~= "" then e.session.title else I18n:T("untitled")
+    return ui.frame(with(HOVER, {
+        label = I18n:T("reply.label", { title = title }),
+        onKey = v:Handler(function()
+            env.leaveCard(e)
+        end),
+    }), parts)
 end
 
 function M.render(v: View, env: Env): ui.Node
@@ -579,20 +682,28 @@ function M.render(v: View, env: Env): ui.Node
         table.insert(rows, ui.box(EMPTY, { ui.text(I18n:T(if env.query ~= "" then "empty.filter" else "empty"), EMPTY_TEXT) }))
     end
 
+    -- First in the tree, so Tab goes Filter → the list → the reply card, but drawn at the bottom.
+    local search = ui.row(SEARCH, { pin = { left = 0, right = 0, bottom = 0 } }, {
+        ui.icon("filter", { size = 16, color = "icon-weak" }),
+        ui.field({
+            key = "inbox-pill-filter",
+            editor = env.filter,
+            -- ↓ and ↑ to the first and last row (the editor's `KeyPressed`).
+            keys = { "ArrowDown", "ArrowUp" },
+            placeholder = I18n:T("filter"),
+            variant = "bare",
+            label = I18n:T("filter"),
+            grow = 1,
+        }),
+    })
     local list = ui.col(SURFACE, { role = "group", label = I18n:T("inbox") }, {
+        search,
+        -- One Tab stop: ↑ ↓ Home End and type-ahead move between rows, Return opens one, and ←
+        -- on a blocked row goes into its reply card (the row's own key).
         ui.frame(LIST, rows),
         ui.divider(),
-        ui.row(SEARCH, {
-            ui.icon("filter", { size = 16, color = "icon-weak" }),
-            ui.field({
-                key = "inbox-pill-filter",
-                editor = env.filter,
-                placeholder = I18n:T("filter"),
-                variant = "bare",
-                label = I18n:T("filter"),
-                grow = 1,
-            }),
-        }),
+        -- The filter's room, under the hairline.
+        ui.box({ w = "full", h = SEARCH_H }),
     })
     -- The context card, pinned in the room kept beside the list: level with the card it tells about,
     -- kept inside the popover's height.
@@ -612,8 +723,9 @@ function M.render(v: View, env: Env): ui.Node
             -- beside the list, whose press closes the popover), and the keyboard goes back to the
             -- field that had it.
             onPress = v:Handler(function()
-                env.keepFocus()
+                env.keepFocus(typedField(env, h))
             end),
+            role = "group",
             focusable = false,
         }), { hovercard(v, env, h) }))
     end
@@ -622,6 +734,10 @@ function M.render(v: View, env: Env): ui.Node
         w = HOVER_W,
         h = "full",
         pin = { top = 0, left = 0 },
+        -- A press beside the list closes the popover, but it's no Tab stop (Rune makes anything
+        -- pressable a button, and a Tab stop, unless it's a group).
+        role = "group",
+        focusable = false,
         onPress = v:Handler(function()
             env.dismiss()
         end),

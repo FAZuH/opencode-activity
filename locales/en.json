@@ -35,6 +35,9 @@
   "reply.failed": "Couldn’t send the reply",
   "answer.next": "Next",
   "answer.send": "Send",
-  "answer.question": "Question {{number}}",
-  "section.catchup": "Catch up"
+  "answer.question": "Question {{number}} of {{total}}",
+  "section.catchup": "Catch up",
+  "answer.question.current": "Question {{number}} of {{total}}, current",
+  "reply.label": "Reply to {{title}}",
+  "answer.picked": "{{label}}, selected"
 }
