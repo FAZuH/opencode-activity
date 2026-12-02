@@ -47,7 +47,9 @@ Rows, answers and the card are labelled for screen readers.
    Or clone it anywhere and symlink that folder to the path above.
 2. Restart Rune and click **Enable** when it asks about the plugin. Rune asks again after every
    update, and only loads plugin changes on launch.
-3. Switch to the **Top tabs** layout.
+3. Switch to the **Top tabs** layout. In the other layouts, run **Show or hide the inbox button**
+   from the command palette to hide the button (plugins can't read the layout yet); ⌘L still opens
+   the inbox.
 
 Requires Rune with plugin contract 1.15.
 

@@ -747,6 +747,7 @@ return plugin.defineWindow(function(ctx)
     end
     local function enterCard(e: model.Entry)
         local key = view.key(e)
+        hoverStep({ type = "reset" })
         hoverStep({ type = "entered", key = key, blocked = true })
         hoverStep({ type = "card.entered" })
         keyboardIn = key
@@ -821,7 +822,7 @@ return plugin.defineWindow(function(ctx)
                         local key = view.key(e)
                         if not entered then
                             hoverStep({ type = "left", key = key })
-                        elseif not (hoverState.kind == "held" and locked()) then
+                        elseif not (hover.held(hoverState) and locked()) then
                             hoverStep({ type = "entered", key = key, blocked = e.status == "approval" or e.status == "input" })
                         end
                     end,
@@ -868,6 +869,10 @@ return plugin.defineWindow(function(ctx)
         end,
     })
 
+    -- Whether the titlebar button shows. Plugins can't read the tab layout, so outside Top tabs it's
+    -- hidden from the palette; ⌘L still opens the inbox, beside an unseen anchor where it was.
+    local buttonHidden = Store:Value("buttonHidden", false)
+
     ctx:AddCommand({
         id = "toggle",
         title = I18n:T("command.toggle"),
@@ -880,6 +885,19 @@ return plugin.defineWindow(function(ctx)
         end,
     })
 
+    ctx:AddCommand({
+        id = "button",
+        title = I18n:T("command.button"),
+        description = I18n:T("command.button.description"),
+        keywords = "inbox button titlebar show hide layout tabs sidebar",
+        run = function()
+            local hide = not buttonHidden:Get()
+            buttonHidden:Set(hide)
+            Toast:Info(I18n:T(if hide then "button.hidden" else "button.shown"), if hide then I18n:T("button.hidden.description") else nil)
+            return nil
+        end,
+    })
+
     ---------------------------------------------------------------------------------------------
     -- The titlebar button.
 
@@ -888,7 +906,7 @@ return plugin.defineWindow(function(ctx)
     local item = ctx:AddTitlebarItem({
         id = ITEM,
         show = function()
-            if Dialog:AnyOpen() then
+            if Dialog:AnyOpen() or buttonHidden:Get() then
                 return nil
             end
             return { label = "", title = I18n:T("inbox"), icon = "inbox" }
@@ -915,9 +933,16 @@ return plugin.defineWindow(function(ctx)
             if dialog then
                 return nil
             end
+            local narrow = Layout:Narrow()
+            if buttonHidden:Get() then
+                -- No button, but the popover still needs its anchor for ⌘L: an unseen box where the
+                -- button was, which presses pass through.
+                return ui.box({ pin = { top = TOP, right = if narrow then END_NARROW else END }, w = 36, h = 28 }, {
+                    ui.box({ key = TRIGGER, w = 36, h = 28 }),
+                })
+            end
             local open = Popover:IsOpen(POPOVER)
             local needs, working = #sections.needs, #sections.working
-            local narrow = Layout:Narrow()
             local keys = Commands:Keybind(`{ctx.id}.toggle`)
             local version = `{open}:{needs}:{working}:{narrow}:{keys or ""}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
             return v:Memo("trigger", version, function()
@@ -952,6 +977,12 @@ return plugin.defineWindow(function(ctx)
             end)
         end,
     })
+
+    -- Shown or hidden from the palette (or another window): the titlebar keeps or frees its room.
+    buttonHidden.Changed:Connect(function()
+        item:Refresh()
+        changed:Fire()
+    end)
 
     task.defer(function()
         recompute(true)

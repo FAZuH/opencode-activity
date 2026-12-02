@@ -4,3 +4,7 @@ name = "Opencode Activity"
 version = "0.3.0"
 contract = "1.15"
 description = "An inbox in the titlebar for the Top tabs layout (⌘L): catch up on sessions waiting on you or finished, answer their questions and permissions in place, and see what's working"
+
+# Whether the titlebar button is hidden (from the palette: plugins can't read the tab layout).
+[[stores]]
+name = "buttonHidden"
