@@ -1,33 +1,32 @@
 # Opencode Activity
 
-An inbox for [OpenCode (Rune)](https://opencode.ai)'s **Top tabs** layout. A button at the end of the
-titlebar (or **⌘L**) opens a popover with your sessions, so you can see what needs you and answer it
-without leaving the tab you're in.
+An inbox for [OpenCode (Rune)](https://opencode.ai). A button opens a popover with your sessions,
+so you can see what needs you and answer it without leaving the tab you're in. It sits at the end
+of the titlebar in the **Top tabs** layout and at the foot of the sidebar in side tabs and Inbox;
+**⌘L** opens the inbox anywhere.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
   <img alt="The inbox open from the titlebar in the Top tabs layout, with Catch up, Working and Recent sessions, and a reply card answering a question beside it" src="docs/screenshot-light.png">
 </picture>
 
-## Top tabs only
+## Where the button sits
 
-This plugin is meant for Rune's **Top tabs** layout, and only that one:
+The button is a normal Rune titlebar item, so Rune places it for the active layout:
 
-- **The other layouts already have it.** Side tabs and Inbox keep your sessions in a sidebar, and
-  the Inbox layout sorts them by what needs you. Top tabs has no sidebar, so this plugin brings
-  that list into the titlebar. In the other layouts it would only repeat the sidebar.
-- **It's built around the Top tabs titlebar.** The button sits at the end of the tab strip and
-  keeps its room there, and the popover opens below it. Other layouts lay out the titlebar
-  differently, so the button may not line up there.
-- **It can't hide itself.** Rune doesn't tell plugins which layout is active, so the button can't
-  disappear on its own. If you switch to another layout, run **Show or hide the inbox button**
-  from the command palette.
+- **Top tabs**: a pill at the trailing end of the titlebar.
+- **Side tabs and Inbox**: a pill at the foot of the sidebar.
+- **Narrow windows**: Rune keeps titlebar items in the titlebar, whatever the layout.
+
+In every layout, **⌘L** opens and closes the inbox. The popover opens from the titlebar end even in
+side tabs and Inbox, where the pill itself sits in the sidebar. Run **Show or hide the inbox
+button** from the command palette to hide the pill; the shortcut keeps working.
 
 ## What it shows
 
 - **Catch up**: sessions waiting on you (a question or a permission), longest waiting first, then
   sessions that finished or failed since you last looked. A dot sits before the age: blue, or red
-  for a failed run. The titlebar button gets a blue dot while there's anything here.
+  for a failed run. The button's label shows how many sessions are waiting and working.
 - **Working**: running sessions, with a spinner and how long the run has gone.
 - **Recent**: everything else, newest first.
 - **Filter** at the bottom narrows the list as you type.
@@ -66,7 +65,7 @@ Rows, answers and the card are labelled for screen readers.
    Or clone it anywhere and symlink that folder to the path above.
 2. Restart Rune and click **Enable** when it asks about the plugin. Rune asks again after every
    update, and only loads plugin changes on launch.
-3. Use the **Top tabs** layout (see [Top tabs only](#top-tabs-only)).
+3. Use any layout; see [Where the button sits](#where-the-button-sits).
 
 Requires Rune with plugin contract 1.15.
 
@@ -105,7 +104,7 @@ Paste this to your coding agent:
 4. **Hand over to the user.** An agent can't finish the install. Tell the user to:
    - quit Rune (⌘Q) and reopen it, since Rune only loads plugins at launch;
    - click **Enable** when Rune asks about Opencode Activity;
-   - use the **Top tabs** layout (see [Top tabs only](#top-tabs-only)).
+   - use any layout (see [Where the button sits](#where-the-button-sits)).
 
 Don't edit files inside the installed folder: Rune asks the user to enable the plugin again after
 any change to its files.

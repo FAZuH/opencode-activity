@@ -42,7 +42,7 @@
   "answer.picked": "{{label}}, selected",
   "age.seconds": "{{count}}s",
   "command.button": "Show or hide the inbox button",
-  "command.button.description": "The inbox button at the titlebar's end. Hide it outside the Top tabs layout; ⌘L still opens the inbox.",
+  "command.button.description": "The inbox pill in the titlebar or sidebar footer. ⌘L still opens the inbox.",
   "button.hidden": "Inbox button hidden",
   "button.hidden.description": "⌘L still opens the inbox. Run “Show or hide the inbox button” to bring it back.",
   "button.shown": "Inbox button shown"

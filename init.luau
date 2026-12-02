@@ -1,15 +1,13 @@
 --!strict
--- Inbox pill: the Inbox layout's session list, in the Top tabs layout. A button at the titlebar's
--- end (or ⌘L) opens a popover with the sessions that are blocked on you (a permission or a
--- question), the ones working, and the recent ones, a dot marking those that finished while you
--- weren't looking; a click opens the session in its tab, and resting on a card shows its context.
+-- Inbox pill: the session list a titlebar item opens (or ⌘L), with the sessions that are
+-- blocked on you (a permission or a question), the
+-- ones working, and the recent ones; a click opens the session in its tab, and resting on a card
+-- shows its context.
 --
--- Plugins can only add titlebar items at the titlebar's trailing end, so the button sits there
--- rather than beside Home, Search and Automations, which the app draws itself. The host draws a
--- titlebar item as a tinted pill with a label, so the plugin draws its own button instead, in
--- the window overlay, styled as the titlebar's nav buttons (`nav_button`: 36 x 28, a 16 pt icon
--- in icon-weak, the hover and pressed washes). The titlebar item stays, with no label, under the
--- button: it keeps the tab strip from running under it.
+-- The button is a plain titlebar item, so Rune places it: at the titlebar's trailing end in Top
+-- tabs, and in the sidebar footer in side tabs and the Inbox layout. The window overlay holds an
+-- invisible box where the old button was, which keeps the popover's ⌘L anchor without covering
+-- the app's own controls.
 
 -- Keyboard: the popover opens on Filter; ↓ and ↑ go to the first and last row, the list is one Tab
 -- stop that ↑ ↓ Home End move through and Return opens, ← on a blocked row goes into its reply
@@ -26,12 +24,10 @@ local ITEM = "inbox"
 local POPOVER = "inbox"
 -- The button's key, which the popover hangs from.
 local TRIGGER = "inbox-pill-trigger"
--- Where the titlebar's nav buttons sit: 8 down, 28 tall.
-local TOP = 8
--- From the window's end to the button, so it centers on the titlebar item's 20 pt circle: 24 in,
--- or 8 in a narrow window (`titlebar.rs`).
-local END = 16
-local END_NARROW = 0
+-- Where the old button sat, for the popover's ⌘L anchor: 8 down, 36 x 28, flush with the
+-- window's trailing edge. It draws nothing and takes no pointer input.
+local ANCHOR_TOP = 8
+local ANCHOR_SIZE = 36
 -- The app's own server's live sessions (not archived) read for which still exist, their read
 -- marks and run starts.
 local READ_LIMIT = 500
@@ -79,7 +75,6 @@ return plugin.defineWindow(function(ctx)
     local Theme = ctx:GetService("Theme")
     local Store = ctx:GetService("Store")
     local Layout = ctx:GetService("Layout")
-    local Commands = ctx:GetService("Commands")
     local Dialog = ctx:GetService("Dialog")
     local Toast = ctx:GetService("Toast")
 
@@ -907,30 +902,40 @@ return plugin.defineWindow(function(ctx)
     })
 
     ---------------------------------------------------------------------------------------------
-    -- The titlebar button.
+    -- The titlebar button. Rune places it in the titlebar for Top tabs and in the sidebar footer
+    -- for side tabs and the Inbox layout, so it never covers the app's own controls.
 
-    -- Holds the button's place at the titlebar's end; the button covers it. The overlay draws
-    -- above the app's dialogs and their scrim, so while one is open neither shows.
     local item = ctx:AddTitlebarItem({
         id = ITEM,
         show = function()
             if Dialog:AnyOpen() or buttonHidden:Get() then
                 return nil
             end
-            return { label = "", title = I18n:T("inbox"), icon = "inbox" }
+            return {
+                label = I18n:T("pill.title", { count = #sections.needs, working = #sections.working }),
+                title = I18n:T("inbox"),
+                icon = "inbox",
+            }
         end,
         run = toggle,
     })
 
+    -- The pill's label carries the counts, so redraw it as the sessions change.
+    changed:Connect(function()
+        item:Refresh()
+    end)
+
     -- The host reads the item's `show` again only on a refresh: when a dialog opens or closes,
-    -- the button's render (which follows dialogs) asks for one.
+    -- this slot's render (which follows dialogs) asks for one.
     local dialogShown = false
 
-    -- The button, over the titlebar item.
+    -- The old button's place, now only the popover's anchor for ⌘L and the titlebar item's click.
+    -- It has no fill, role or handler, so presses pass through to the app's own controls. In side
+    -- tabs the pill lives in the sidebar footer, but the popover still opens here at the top.
     ctx:AddSlot({
         id = "trigger",
         at = "window.overlay",
-        render = function(v, _props)
+        render = function(_v, _props)
             local dialog = Dialog:AnyOpen()
             if dialog ~= dialogShown then
                 dialogShown = dialog
@@ -938,51 +943,9 @@ return plugin.defineWindow(function(ctx)
                     item:Refresh()
                 end)
             end
-            if dialog then
-                return nil
-            end
-            local narrow = Layout:Narrow()
-            if buttonHidden:Get() then
-                -- No button, but the popover still needs its anchor for ⌘L: an unseen box where the
-                -- button was, which presses pass through.
-                return ui.box({ pin = { top = TOP, right = if narrow then END_NARROW else END }, w = 36, h = 28 }, {
-                    ui.box({ key = TRIGGER, w = 36, h = 28 }),
-                })
-            end
-            local open = Popover:IsOpen(POPOVER)
-            local needs, working = #sections.needs, #sections.working
-            local keys = Commands:Keybind(`{ctx.id}.toggle`)
-            local version = `{open}:{needs}:{working}:{narrow}:{keys or ""}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
-            return v:Memo("trigger", version, function()
-                local title = I18n:T("pill.title", { count = needs, working = working })
-                -- An opaque backing in the titlebar's color (the window's deep background, which
-                -- bg-weak names) hides the item's circle under the button, whose own hover wash is
-                -- translucent.
-                return ui.box({ pin = { top = TOP, right = if narrow then END_NARROW else END }, w = 36, h = 28, fill = "bg-weak" }, {
-                    ui.row({
-                        key = TRIGGER,
-                        role = "button",
-                        label = title,
-                        help = if keys then `{I18n:T("inbox")}  {keys}` else I18n:T("inbox"),
-                        w = 36,
-                        h = 28,
-                        center = true,
-                        radius = 6,
-                        hover = "surface-hover",
-                        press = "surface-press",
-                        hoverTransition = "instant",
-                        fill = if open then "surface-press" else nil,
-                        onPress = v:Handler(toggle),
-                    }, {
-                        ui.icon("inbox", { size = 16, color = if open then "icon-base" else "icon-weak" }),
-                        -- Something to catch up on (blocked or unread): a dot on the icon's corner,
-                        -- ringed in the titlebar's color so it reads apart from the tray.
-                        if needs > 0
-                            then ui.box({ key = "inbox-pill-dot", pin = { top = 3, right = 7 }, w = 9, h = 9, radius = 4.5, fill = "accent", border = "bg-weak", borderWidth = 1.5 })
-                            else nil,
-                    }),
-                })
-            end)
+            return ui.box({ pin = { top = ANCHOR_TOP, right = 0 }, w = ANCHOR_SIZE, h = 28 }, {
+                ui.box({ key = TRIGGER, w = ANCHOR_SIZE, h = 28 }),
+            })
         end,
     })
 
