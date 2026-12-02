@@ -2,16 +2,40 @@
 -- The Inbox's groups, from the sessions the app holds: every root session of every connected
 -- server, sorted by what it needs from you. It mirrors the built-in Inbox layout's rules
 -- (`session/inbox/model.rs`) as far as the plugin API reaches: a permission or a question
--- anywhere in a session's subagent family puts it in Needs attention, a running family puts it
--- in Working, and the rest is Recent, newest first.
+-- anywhere in a session's subagent family puts it in Blocked, a running family puts it in
+-- Working, and the rest is Recent, newest first. A finished run nobody has looked at yet is
+-- unread; what a blocked session waits for comes from the server (`Extra`).
 
-export type Status = "approval" | "input" | "working" | "failed" | "idle"
+export type Status = "approval" | "input" | "working" | "failed" | "unread" | "idle"
+
+-- What a blocked session waits for: the question or the permission request, and its answers.
+export type Blocked = {
+    kind: "permission" | "question",
+    text: string,
+    options: { string },
+}
+
+-- What the app's own server says about one of its sessions: when its last run ended, when
+-- someone last looked at it, and when its current run started (ms since the Unix epoch).
+export type Read = { idle: number?, viewed: number?, busy: number? }
+
+export type Extra = {
+    -- By session id, the app's own server's sessions only.
+    reads: { [string]: Read },
+    -- By root session id: what each blocked family waits for.
+    blocked: { [string]: Blocked },
+    -- The open session's id and its parent's: it is being read, so it is never unread.
+    routed: { [string]: boolean },
+}
 
 export type Entry = {
     session: Session,
     status: Status,
-    -- Milliseconds since the Unix epoch the row's age counts from.
+    -- Milliseconds since the Unix epoch the row's age counts from: when it started waiting, when
+    -- its run started (Working), or when it finished.
     since: number,
+    -- What it waits for, once read (Blocked only).
+    blocked: Blocked?,
 }
 
 export type Sections = {
@@ -20,6 +44,8 @@ export type Sections = {
     recent: { Entry },
     -- How many settled sessions there are in all, before Recent's cap.
     recentTotal: number,
+    -- How many of the settled sessions are unread.
+    unread: number,
 }
 
 local M = {}
@@ -29,7 +55,11 @@ local function uid(server: string, id: string): string
 end
 
 function M.empty(): Sections
-    return { needs = {}, working = {}, recent = {}, recentTotal = 0 }
+    return { needs = {}, working = {}, recent = {}, recentTotal = 0, unread = 0 }
+end
+
+function M.emptyExtra(): Extra
+    return { reads = {}, blocked = {}, routed = {} }
 end
 
 type Family = {
@@ -41,7 +71,7 @@ type Family = {
 
 -- `list` is every session the app holds, roots and subagents, across servers. `limit` caps
 -- Recent; `recentTotal` says how many there were.
-function M.sections(list: { Session }, limit: number): Sections
+function M.sections(list: { Session }, limit: number, extra: Extra): Sections
     local byUid: { [string]: Session } = {}
     for _, s in list do
         byUid[uid(s.serverId, s.id)] = s
@@ -94,18 +124,31 @@ function M.sections(list: { Session }, limit: number): Sections
         local f = families[key]
         local s = f.root
         local updated = s.updated or s.created or 0
+        local read = if s.serverId == "local" then extra.reads[s.id] else nil
+        local idle = read and read.idle
+        local viewed = read and read.viewed
+        local unread = idle ~= nil and (viewed == nil or idle > viewed) and not extra.routed[s.id]
         local status: Status = if f.approval
             then "approval"
             elseif f.input then "input"
             elseif f.busy then "working"
             elseif s.status == "error" then "failed"
+            elseif unread then "unread"
             else "idle"
-        local e: Entry = { session = s, status = status, since = updated }
+        local busy = read and read.busy
+        local since = if status == "working" then (busy or s.created or updated)
+            elseif status == "approval" or status == "input" then updated
+            else (idle or updated)
+        local e: Entry = { session = s, status = status, since = since }
         if status == "approval" or status == "input" then
+            e.blocked = if s.serverId == "local" then extra.blocked[s.id] else nil
             table.insert(out.needs, e)
         elseif status == "working" then
             table.insert(out.working, e)
         else
+            if status == "unread" then
+                out.unread += 1
+            end
             table.insert(settled, e)
         end
     end
@@ -117,17 +160,11 @@ function M.sections(list: { Session }, limit: number): Sections
         end
         return a.session.id < b.session.id
     end
-    -- Needs attention: the longest waiting first.
+    -- Blocked: the longest waiting first.
     table.sort(out.needs, older)
-    -- Working: in the order runs started (`created` as the closest the API gives), so a busy
-    -- session's stream of updates doesn't reshuffle the group.
-    table.sort(out.working, function(a, b)
-        local ca, cb = a.session.created or 0, b.session.created or 0
-        if ca ~= cb then
-            return ca < cb
-        end
-        return a.session.id < b.session.id
-    end)
+    -- Working: in the order runs started, so a busy session's stream of updates doesn't
+    -- reshuffle the group.
+    table.sort(out.working, older)
     -- Recent: newest first.
     table.sort(settled, function(a, b)
         return older(b, a)
@@ -139,19 +176,44 @@ function M.sections(list: { Session }, limit: number): Sections
     return out
 end
 
--- What the titlebar item and a closed popover care about: the counts, and which sessions wait.
+-- What the titlebar button and a closed popover care about: the counts, and which sessions wait.
 function M.digest(s: Sections): string
     local ids = {}
     for _, e in s.needs do
         table.insert(ids, e.session.id)
     end
-    return `{#s.needs}:{#s.working}:{table.concat(ids, ",")}`
+    return `{#s.needs}:{#s.working}:{s.unread}:{table.concat(ids, ",")}`
 end
 
 -- A folder's last part, for the line under a row's title.
 function M.folder(directory: string): string
     local name = string.match(directory, "([^/\\]+)[/\\]*$")
     return name or directory
+end
+
+-- A folder with the home folder as `~`, for the hover card.
+function M.short(directory: string): string
+    local home = string.match(directory, "^/Users/[^/]+") or string.match(directory, "^/home/[^/]+")
+    if home then
+        return "~" .. string.sub(directory, #home + 1)
+    end
+    return directory
+end
+
+-- Whether `e` matches every word of the lowercased filter: in its title, folder or what it
+-- waits for.
+function M.matches(e: Entry, query: string): boolean
+    if query == "" then
+        return true
+    end
+    local blocked = e.blocked
+    local hay = string.lower(`{e.session.title} {M.folder(e.session.directory)} {if blocked then blocked.text else ""}`)
+    for word in string.gmatch(query, "%S+") do
+        if not string.find(hay, word, 1, true) then
+            return false
+        end
+    end
+    return true
 end
 
 return M

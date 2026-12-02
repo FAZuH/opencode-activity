@@ -1,6 +1,11 @@
 --!strict
--- The popover's card: Needs attention, Working and Recent, each row a session that a click
--- opens in its tab. Drawn with the app's semantic tokens, so it follows the theme.
+-- The popover, in the app's dropdown look (`menu-v2`, `opencode-ui/src/popover`): a raised surface
+-- with 6 pt corners 2 pt around its rows, 4 pt row highlights, group titles as its list headers
+-- (12 pt, faint) on 28 pt rows, labels 12 pt in. Its groups are Blocked, Working and Recent, each row a
+-- session card that a click opens in its tab: the title with the status mark at its end, then the
+-- folder with the age, and for a blocked session what it waits for. The open session's card is
+-- the accent. Under the list, a hairline and the filter; beside it, while the pointer rests on a
+-- card, a card with the session's context.
 
 local ui = require("@opencode/ui")
 local model = require("./model")
@@ -13,83 +18,146 @@ export type Env = {
     now: number,
     expanded: boolean,
     limit: number,
+    -- The filter's text, lowercased and trimmed.
+    query: string,
+    filter: Editor,
+    -- The hovered card's key, `<server>:<id>`.
+    hovered: string?,
+    serverName: (serverId: string) -> string,
     open: (entry: model.Entry) -> (),
+    hover: (entry: model.Entry, entered: boolean) -> (),
     toggleMore: () -> (),
 }
 
-local CARD = table.freeze({
+-- `menu-v2`'s measures, and what the hover card's placement adds up.
+local INSET = 2
+local GROUP_H = 28
+-- Above a group title that follows another group.
+local GROUP_HEAD = 4
+local CARD_H = 46
+local MORE_H = 28
+local LIST_MAX_H = 520
+local WIDTH = 320
+-- About how many characters of the callout's text fit on its line, and the most it shows.
+local CALLOUT_CHARS = 44
+local CALLOUT_MAX = 84
+
+local SURFACE = table.freeze({
     key = "inbox-pill-card",
-    w = 340,
-    pad = 4,
-    radius = 8,
+    w = WIDTH,
+    radius = INSET + 4,
     fill = "surface-1",
     shadow = "floating",
     clip = true,
 } :: UiBoxProps)
-local HEADER = table.freeze({ w = "full", minH = 32, px = 10, gap = 6, align = "center" } :: UiBoxProps)
-local HEADER_TEXT = table.freeze({ size = 13, weight = "medium", color = "text-chrome", noWrap = true } :: UiTextProps)
 local LIST = table.freeze({
     key = "inbox-pill-list",
     direction = "col",
     role = "list",
     focusGroup = true,
     w = "full",
-    maxH = 460,
+    pad = INSET,
+    maxH = LIST_MAX_H,
     scrollY = true,
 } :: UiFrameProps)
-local SECTION = table.freeze({ w = "full", px = 10, pt = 10, pb = 4, gap = 6, align = "center" } :: UiBoxProps)
-local SECTION_TEXT = table.freeze({ size = 12, weight = "medium", color = "text-faint", noWrap = true } :: UiTextProps)
-local COUNT_TEXT = table.freeze({ size = 12, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
-local ROW = table.freeze({
+local GROUP = table.freeze({ w = "full", h = GROUP_H, pl = 12, pr = 6, gap = 6, align = "center" } :: UiBoxProps)
+local GROUP_NEXT = table.freeze({ w = "full", h = GROUP_H + GROUP_HEAD, pt = GROUP_HEAD, pl = 12, pr = 6, gap = 6, align = "center" } :: UiBoxProps)
+-- A group's title: Desktop's list header, 12 pt on 18, faint (`popover::HEADER`).
+local GROUP_TEXT = table.freeze({ size = 12, lineHeight = 18, color = "text-faint", noWrap = true } :: UiTextProps)
+local ALERT_DOT = table.freeze({ w = 6, h = 6, radius = 3, fill = "status-danger" } :: UiBoxProps)
+
+local CARD = table.freeze({
     w = "full",
-    minH = 40,
-    px = 10,
-    py = 5,
-    gap = 10,
-    align = "center",
-    radius = 6,
+    pl = 12,
+    pr = 10,
+    py = 6,
+    gap = 2,
+    radius = 4,
     role = "button",
-    hover = "surface-hover",
-    press = "surface-press",
     hoverTransition = "instant",
 } :: UiBoxProps)
-local TEXTS = table.freeze({ grow = 1, shrink = true, minW = 0, gap = 1 } :: UiBoxProps)
-local TITLE = table.freeze({
-    size = 13,
-    weight = "medium",
-    color = "text-chrome",
-    noWrap = true,
-    truncate = true,
-    dir = "auto",
-} :: UiTextProps)
-local LINE = table.freeze({ size = 12, color = "text-weak", noWrap = true, truncate = true } :: UiTextProps)
-local AGE = table.freeze({ size = 12, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
-local GLYPH = table.freeze({ w = 16, h = 16, center = true } :: UiBoxProps)
-local DOT_WAITING = table.freeze({ w = 8, h = 8, radius = 4, fill = "status-warning" } :: UiBoxProps)
-local DOT_FAILED = table.freeze({ w = 8, h = 8, radius = 4, fill = "status-danger" } :: UiBoxProps)
-local DOT_IDLE = table.freeze({ w = 6, h = 6, radius = 3, fill = "border-strong" } :: UiBoxProps)
-local LOADER = table.freeze({ size = 14 } :: UiLoaderProps)
+local LINE1 = table.freeze({ w = "full", h = 16, gap = 8, align = "center" } :: UiBoxProps)
+local LINE2 = table.freeze({ w = "full", h = 16, gap = 8, align = "center" } :: UiBoxProps)
+local function textStyle(size: number, color: Color, weight: FontWeight?, opacity: number?): UiTextProps
+    return table.freeze({
+        size = size,
+        lineHeight = 16,
+        color = color,
+        weight = weight or "regular",
+        opacity = opacity,
+        noWrap = true,
+        truncate = true,
+        grow = 1,
+        shrink = true,
+        minW = 0,
+        dir = "auto",
+    }) :: any
+end
+local TITLE = textStyle(13, "text-chrome", "medium")
+local TITLE_ON = textStyle(13, "text-on-accent", "medium")
+local LINE = textStyle(12, "text-weak")
+local LINE_ON = textStyle(12, "text-on-accent", nil, 0.84)
+local AGE = table.freeze({ size = 12, lineHeight = 16, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
+local AGE_ON = table.freeze({ size = 12, lineHeight = 16, color = "text-on-accent", opacity = 0.84, tabular = true, noWrap = true } :: UiTextProps)
+local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 4, fill = "surface-2" } :: UiBoxProps)
+local CALLOUT_ON = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 4, fill = ui.hex("#FFFFFF24") } :: UiBoxProps)
+local CALLOUT_HEAD = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-chrome", noWrap = true, truncate = true } :: UiTextProps)
+local CALLOUT_HEAD_ON = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-on-accent", noWrap = true, truncate = true } :: UiTextProps)
+local CALLOUT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", wrap = true, w = "full" } :: UiTextProps)
+local CALLOUT_TEXT_ON = table.freeze({ size = 12, lineHeight = 16, color = "text-on-accent", opacity = 0.84, wrap = true, w = "full" } :: UiTextProps)
+
 local MORE = table.freeze({
     key = "inbox-pill-more",
     w = "full",
-    minH = 32,
-    px = 10,
+    h = MORE_H,
+    pl = 12,
     align = "center",
-    radius = 6,
+    radius = 4,
     role = "button",
     hover = "surface-hover",
     press = "surface-press",
     hoverTransition = "instant",
 } :: UiBoxProps)
-local MORE_TEXT = table.freeze({ size = 13, color = "text-weak", noWrap = true } :: UiTextProps)
-local EMPTY = table.freeze({ w = "full", px = 10, py = 18, center = true } :: UiBoxProps)
+local MORE_TEXT = table.freeze({ size = 13, lineHeight = 16, color = "text-weak", noWrap = true } :: UiTextProps)
+local EMPTY = table.freeze({ w = "full", h = 56, center = true } :: UiBoxProps)
 local EMPTY_TEXT = table.freeze({ size = 13, color = "text-faint" } :: UiTextProps)
+-- The filter under the list, as the Search sessions dialog draws its search: an icon and a bare
+-- field, a hairline between it and the list.
+local SEARCH = table.freeze({ key = "inbox-pill-search", w = "full", h = 36, pl = 14, pr = 10, gap = 8, align = "center" } :: UiBoxProps)
+
+local HOVER = table.freeze({
+    key = "inbox-pill-hover",
+    w = 280,
+    px = 12,
+    py = 10,
+    gap = 2,
+    radius = INSET + 4,
+    fill = "surface-1",
+    shadow = "floating",
+} :: UiBoxProps)
+local HOVER_HEAD = table.freeze({ w = "full", gap = 8, align = "start" } :: UiBoxProps)
+local HOVER_TITLE = table.freeze({ size = 13, weight = "medium", lineHeight = 18, color = "text-chrome", wrap = true, grow = 1, shrink = true, minW = 0, dir = "auto" } :: UiTextProps)
+local HOVER_PLACE = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", noWrap = true, truncate = true } :: UiTextProps)
+local HOVER_TEXT = table.freeze({ size = 12, lineHeight = 17, color = "text-weak", wrap = true, w = "full", mt = 8 } :: UiTextProps)
+local HOVER_OPTS = table.freeze({ w = "full", gap = 2, mt = 6 } :: UiBoxProps)
+local HOVER_OPT = table.freeze({ w = "full", px = 8, py = 4, radius = 4, fill = "surface-2" } :: UiBoxProps)
+local HOVER_OPT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-chrome", wrap = true } :: UiTextProps)
+local HOVER_DIR = table.freeze({ size = 11, lineHeight = 14, color = "text-faint", mono = true, mt = 8, noWrap = true, truncate = true } :: UiTextProps)
+local BADGE = table.freeze({ px = 6, h = 18, radius = 4, fill = "surface-3", align = "center" } :: UiBoxProps)
+local BADGE_TEXT = table.freeze({ size = 11, weight = "medium", lineHeight = 14, color = "text-chrome", noWrap = true } :: UiTextProps)
+-- Keeps the hover card's place beside the list while no card is hovered, so the list never moves
+-- to another parent (a click landing as it did would be lost).
+local NO_HOVER = table.freeze({ key = "inbox-pill-hover-slot", w = 0, h = 0 } :: UiBoxProps)
 
 local M = {}
 
+function M.key(e: model.Entry): string
+    return `{e.session.serverId}:{e.session.id}`
+end
+
 -- "now" under a minute, then minutes, hours and days, as the built-in Inbox writes ages.
-local function age(I18n: I18nService, since: number, now: number): string
-    local s = math.max(0, math.floor((now - since) / 1000))
+local function age(I18n: I18nService, ms: number): string
+    local s = math.max(0, math.floor(ms / 1000))
     if s < 60 then
         return I18n:T("age.now")
     elseif s < 3600 then
@@ -100,91 +168,189 @@ local function age(I18n: I18nService, since: number, now: number): string
     return I18n:T("age.days", { count = math.floor(s / 86400) })
 end
 
-local function glyph(status: model.Status): ui.Node
-    local inner = if status == "working"
-        then ui.loader(LOADER)
-        elseif status == "approval" or status == "input" then ui.box(DOT_WAITING)
-        elseif status == "failed" then ui.box(DOT_FAILED)
-        else ui.box(DOT_IDLE)
-    return ui.box(GLYPH, { inner })
+local function waits(e: model.Entry): boolean
+    return e.status == "approval" or e.status == "input"
+end
+
+local function dot(size: number, fill: Color, opacity: number?): ui.Node
+    return ui.box({ w = size, h = size, radius = size / 2, fill = fill, opacity = opacity })
+end
+
+-- The mark at the title's end: Rune's activity spinner while it works, else a dot.
+local function mark(e: model.Entry, on: boolean): ui.Node?
+    if e.status == "working" then
+        return ui.icon("radar", { size = 14, color = if on then "icon-on-accent" else "icon-weak" })
+    elseif e.status == "failed" then
+        return dot(6, "status-danger")
+    elseif e.status == "unread" then
+        return dot(6, if on then "icon-on-accent" else "accent")
+    elseif e.status == "idle" then
+        return if on then dot(6, "icon-on-accent", 0.55) else dot(6, "border-strong")
+    end
+    return nil
 end
 
 local function line(env: Env, e: model.Entry): string
     local folder = model.folder(e.session.directory)
-    if e.status == "approval" then
-        return `{env.I18n:T("status.approval")} · {folder}`
-    elseif e.status == "input" then
-        return `{env.I18n:T("status.input")} · {folder}`
-    elseif e.status == "failed" then
+    if e.status == "failed" then
         return `{env.I18n:T("status.failed")} · {folder}`
     end
     return folder
 end
 
-local function row(v: View, env: Env, e: model.Entry): ui.Node
-    local s = e.session
-    local title = if s.title ~= "" then s.title else env.I18n:T("untitled")
-    local children: { ui.Node } = {
-        glyph(e.status),
-        ui.col(TEXTS, {
-            ui.text(title, TITLE),
-            ui.text(line(env, e), LINE),
-        }),
-    }
-    if e.status ~= "working" then
-        table.insert(children, ui.text(age(env.I18n, e.since, env.now), AGE))
+local function clip(text: string, max: number): string
+    local flat = string.gsub(text, "%s+", " ")
+    local n = utf8.len(flat)
+    if n and n > max then
+        local cut = utf8.offset(flat, max) or (#flat + 1)
+        return string.sub(flat, 1, cut - 1) .. "…"
     end
-    return ui.row(ROW, {
-        key = `row-{s.serverId}-{s.id}`,
+    return flat
+end
+
+-- The callout's text and about how many lines it takes.
+local function calloutText(e: model.Entry): (string?, number)
+    local blocked = e.blocked
+    if blocked == nil or blocked.text == "" then
+        return nil, 0
+    end
+    local text = clip(blocked.text, CALLOUT_MAX)
+    return text, if (utf8.len(text) or #text) > CALLOUT_CHARS then 2 else 1
+end
+
+local function cardHeight(e: model.Entry): number
+    if not waits(e) then
+        return CARD_H
+    end
+    local _, lines = calloutText(e)
+    return CARD_H + 4 + 6 + 16 + (if lines > 0 then 1 + lines * 16 else 0) + 6
+end
+
+local function card(v: View, env: Env, e: model.Entry): ui.Node
+    local s = e.session
+    local I18n = env.I18n
+    local title = if s.title ~= "" then s.title else I18n:T("untitled")
+    local on = env.routed[s.id] == true
+    local head: { ui.Node } = { ui.text(title, if on then TITLE_ON else TITLE) }
+    local m = mark(e, on)
+    if m then
+        table.insert(head, m)
+    end
+    local foot: { ui.Node } = { ui.text(line(env, e), if on then LINE_ON else LINE) }
+    if e.status ~= "working" then
+        table.insert(foot, ui.text(age(I18n, env.now - e.since), if on then AGE_ON else AGE))
+    end
+    local kids: { ui.Node } = { ui.row(LINE1, head), ui.row(LINE2, foot) }
+    if waits(e) then
+        local heading = I18n:T(if e.status == "approval" then "waiting.permission" else "waiting.answer")
+        local text = calloutText(e)
+        local body: { ui.Node } = { ui.text(heading, if on then CALLOUT_HEAD_ON else CALLOUT_HEAD) }
+        if text then
+            table.insert(body, ui.text(text, if on then CALLOUT_TEXT_ON else CALLOUT_TEXT))
+        end
+        table.insert(kids, ui.col(if on then CALLOUT_ON else CALLOUT, body))
+    end
+    return ui.col(CARD, {
+        key = `row-{M.key(e)}`,
         label = title,
-        selected = env.routed[s.id] == true,
+        fill = if on then "accent" else nil,
+        hover = if on then nil else "surface-hover",
+        press = if on then nil else "surface-press",
         onPress = v:Handler(function()
             env.open(e)
         end),
-    }, children)
+        onHover = v:Handler(function(ev)
+            env.hover(e, ev.entered == true)
+        end),
+    }, kids)
 end
 
-local function section(
-    v: View,
-    env: Env,
-    id: string,
-    title: string,
-    entries: { model.Entry },
-    total: number,
-    out: { ui.Node }
-)
-    if #entries == 0 then
-        return
+local function badge(I18n: I18nService, e: model.Entry): ui.Node
+    local name = if waits(e) then "badge.blocked"
+        elseif e.status == "working" then "badge.working"
+        elseif e.status == "failed" then "badge.failed"
+        elseif e.status == "unread" then "badge.unread"
+        else "badge.done"
+    return ui.row(BADGE, { ui.text(I18n:T(name), BADGE_TEXT) })
+end
+
+local function hovercard(env: Env, e: model.Entry): ui.Node
+    local I18n = env.I18n
+    local s = e.session
+    local title = if s.title ~= "" then s.title else I18n:T("untitled")
+    local kids: { ui.Node } = {
+        ui.row(HOVER_HEAD, { ui.text(title, HOVER_TITLE), badge(I18n, e) }),
+        ui.text(I18n:T("hover.place", { folder = model.folder(s.directory), server = env.serverName(s.serverId) }), HOVER_PLACE),
+    }
+    local blocked = e.blocked
+    if waits(e) then
+        local heading = I18n:T(if e.status == "approval" then "waiting.permission" else "waiting.answer")
+        table.insert(kids, ui.text(if blocked and blocked.text ~= "" then blocked.text else heading, HOVER_TEXT))
+        if blocked and #blocked.options > 0 then
+            local opts: { ui.Node } = {}
+            for _, o in blocked.options do
+                table.insert(opts, ui.box(HOVER_OPT, { ui.text(o, HOVER_OPT_TEXT) }))
+            end
+            table.insert(kids, ui.col(HOVER_OPTS, opts))
+        end
+    else
+        local secs = math.max(0, math.floor((env.now - e.since) / 1000))
+        local name = if e.status == "working" then "hover.working"
+            elseif e.status == "failed" then "hover.failed"
+            elseif e.status == "unread" then "hover.unread"
+            else "hover.done"
+        local text = if secs < 60 then I18n:T(name .. ".now") else I18n:T(name, { time = age(I18n, env.now - e.since) })
+        table.insert(kids, ui.text(text, HOVER_TEXT))
     end
-    table.insert(
-        out,
-        ui.row(SECTION, { key = `section-{id}` }, {
-            ui.text(title, SECTION_TEXT),
-            ui.text(tostring(total), COUNT_TEXT),
-        })
-    )
-    for _, e in entries do
-        table.insert(out, row(v, env, e))
-    end
+    table.insert(kids, ui.text(model.short(s.directory), HOVER_DIR))
+    return ui.col(HOVER, kids)
 end
 
 function M.render(v: View, env: Env): ui.Node
     local I18n = env.I18n
     local sec = env.sections
     local rows: { ui.Node } = {}
-    section(v, env, "needs", I18n:T("section.needs"), sec.needs, #sec.needs, rows)
-    section(v, env, "working", I18n:T("section.working"), sec.working, #sec.working, rows)
+    -- How far down the list the next row's top sits.
+    local y = INSET
+    local hovered: model.Entry? = nil
+    local hoveredTop = 0
 
-    local recent = sec.recent
-    if not env.expanded and #recent > env.limit then
-        local shown = {}
-        for i = 1, env.limit do
-            shown[i] = recent[i]
+    local function group(id: string, title: string, entries: { model.Entry }, total: number?, alert: boolean?)
+        local shown: { model.Entry } = {}
+        for _, e in entries do
+            if model.matches(e, env.query) then
+                table.insert(shown, e)
+            end
         end
-        recent = shown
+        if #shown == 0 then
+            return
+        end
+        local first = #rows == 0
+        local after = if alert then ui.box(ALERT_DOT) else ui.text(tostring(if env.query ~= "" then #shown else (total or #shown)), GROUP_TEXT)
+        table.insert(rows, ui.row(if first then GROUP else GROUP_NEXT, { key = `group-{id}` }, { ui.text(title, GROUP_TEXT), after }))
+        y += if first then GROUP_H else GROUP_H + GROUP_HEAD
+        for _, e in shown do
+            if env.hovered == M.key(e) then
+                hovered = e
+                hoveredTop = y
+            end
+            table.insert(rows, card(v, env, e))
+            y += cardHeight(e)
+        end
     end
-    section(v, env, "recent", I18n:T("section.recent"), recent, sec.recentTotal, rows)
-    if sec.recentTotal > env.limit then
+
+    group("blocked", I18n:T("section.blocked"), sec.needs, nil, true)
+    group("working", I18n:T("section.working"), sec.working)
+    local recent = sec.recent
+    if env.query == "" and not env.expanded and #recent > env.limit then
+        local capped = {}
+        for i = 1, env.limit do
+            capped[i] = recent[i]
+        end
+        recent = capped
+    end
+    group("recent", I18n:T("section.recent"), recent, sec.recentTotal)
+    if env.query == "" and sec.recentTotal > env.limit then
         table.insert(
             rows,
             ui.row(MORE, {
@@ -192,20 +358,34 @@ function M.render(v: View, env: Env): ui.Node
                 onPress = v:Handler(function()
                     env.toggleMore()
                 end),
-            }, {
-                ui.text(I18n:T(if env.expanded then "less" else "more"), MORE_TEXT),
-            })
+            }, { ui.text(I18n:T(if env.expanded then "less" else "more"), MORE_TEXT) })
         )
     end
-
     if #rows == 0 then
-        table.insert(rows, ui.box(EMPTY, { ui.text(I18n:T("empty"), EMPTY_TEXT) }))
+        table.insert(rows, ui.box(EMPTY, { ui.text(I18n:T(if env.query ~= "" then "empty.filter" else "empty"), EMPTY_TEXT) }))
     end
 
-    return ui.col(CARD, { role = "group", label = I18n:T("inbox") }, {
-        ui.row(HEADER, { ui.text(I18n:T("inbox"), HEADER_TEXT) }),
+    local list = ui.col(SURFACE, { role = "group", label = I18n:T("inbox") }, {
         ui.frame(LIST, rows),
+        ui.divider(),
+        ui.row(SEARCH, {
+            ui.icon("filter", { size = 16, color = "icon-weak" }),
+            ui.field({
+                key = "inbox-pill-filter",
+                editor = env.filter,
+                placeholder = I18n:T("filter"),
+                variant = "bare",
+                label = I18n:T("filter"),
+                grow = 1,
+            }),
+        }),
     })
+    -- The hover card beside the list, level with the hovered card while it fits.
+    local h = hovered
+    local beside = if h
+        then ui.box({ key = "inbox-pill-hover-slot", pt = math.max(0, math.min(hoveredTop, LIST_MAX_H - 140)) }, { hovercard(env, h) })
+        else ui.box(NO_HOVER)
+    return ui.row({ key = "inbox-pill-root", gap = 6, align = "start" }, { beside, list })
 end
 
 return M
