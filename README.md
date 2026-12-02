@@ -91,12 +91,12 @@ Paste this to your coding agent:
    Stable and beta builds use `rune-opencode.stable` and `rune-opencode.beta` instead. If more
    than one exists, ask the user which Rune they run.
 2. **Clone the repo into `plugins/inbox-pill` inside that folder.** The folder name must be the
-   plugin's id, `inbox-pill`. The repo is private, so clone it with credentials that can read it:
+   plugin's id, `inbox-pill`:
 
    ```sh
    DATA="$HOME/Library/Application Support/rune-opencode"   # the folder from step 1
    mkdir -p "$DATA/plugins"
-   gh repo clone joelbqz/opencode-activity "$DATA/plugins/inbox-pill"
+   git clone https://github.com/joelbqz/opencode-activity "$DATA/plugins/inbox-pill"
    ```
 
    If `plugins/inbox-pill` already exists, check it's this repo (`git -C … remote -v`) and run
