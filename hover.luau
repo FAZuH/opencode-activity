@@ -1,28 +1,23 @@
 --!strict
--- Hover intent for the reply card beside the list, which only a blocked session has: the pointer
--- must rest on its row a moment before the card shows, and leaving gives a moment's grace, so a
--- pointer brushing a row's edge or crossing a group title doesn't flash it. Once a card shows,
--- the next blocked row the pointer reaches takes its place at once. Once the pointer reaches the
--- card itself it is held: it stays, so a reply can be typed, until the pointer rests on another
--- row (another blocked row's card replaces it; any other row hides it), a reply is sent, or the
--- popover closes. `step` takes an event and returns the effects to run; timers come back as events.
+-- Hover intent for the reply card beside the list, which only a blocked session has, as Rune's
+-- flyouts: it shows the moment the pointer comes onto a blocked row, the next blocked row takes its
+-- place at once, and any other row hides it at once. Leaving a row for nothing (on the way to the
+-- card, a 2 pt crossing) keeps it for `CROSS` only, which reads as instant. Once the pointer reaches
+-- the card itself it is held: it stays, so a reply can be typed, until the pointer comes onto
+-- another row (another blocked row's card replaces it; any other row hides it), a reply is sent, or
+-- the popover closes. `step` takes an event and returns the effects to run; timers come back as events.
 
 local hover = {}
 
--- Seconds the pointer rests on a row before its card shows (or replaces a held one), and the
--- grace after it leaves.
-hover.SHOW_DELAY = 0.35
-hover.HIDE_DELAY = 0.18
-
--- A row the pointer rests on while a card is held, which takes over when its timer fires.
-export type Next = { row: string, blocked: boolean, token: number }
+-- Seconds a card outlives its row once the pointer leaves it for nothing: enough to cross onto the
+-- card, too short to see.
+hover.CROSS = 0.1
 
 export type State =
     { kind: "none" }
-    | { kind: "pending", key: string, token: number }
     | { kind: "shown", key: string }
     | { kind: "leaving", key: string, token: number }
-    | { kind: "held", key: string, next: Next? }
+    | { kind: "held", key: string }
 
 export type Event =
     { type: "entered", key: string, blocked: boolean }
@@ -52,42 +47,35 @@ end
 
 local REDRAW: { Effect } = { { type = "redraw" } }
 
+-- The pointer came onto a row: its card if it's blocked, else none, at once.
+local function onto(state: State, key: string, blocked: boolean): (State, { Effect })
+    local before = hover.shown(state)
+    local after: State = if blocked then { kind = "shown", key = key } else hover.initial
+    return after, if hover.shown(after) ~= before then REDRAW else {}
+end
+
 function hover.step(state: State, event: Event): (State, { Effect })
     if event.type == "reset" then
         return hover.initial, if hover.shown(state) then REDRAW else {}
     end
     if state.kind == "none" then
         if event.type == "entered" and event.blocked then
-            local token, effect = timer(hover.SHOW_DELAY)
-            return { kind = "pending", key = event.key, token = token }, { effect }
-        end
-        return state, {}
-    elseif state.kind == "pending" then
-        if event.type == "entered" then
-            if not event.blocked then
-                return hover.initial, {}
-            end
-            local token, effect = timer(hover.SHOW_DELAY)
-            return { kind = "pending", key = event.key, token = token }, { effect }
-        elseif event.type == "left" and event.key == state.key then
-            return hover.initial, {}
-        elseif event.type == "timer" and event.token == state.token then
-            return { kind = "shown", key = state.key }, REDRAW
+            return onto(state, event.key, true)
         end
         return state, {}
     elseif state.kind == "shown" then
-        if event.type == "entered" and event.blocked and event.key ~= state.key then
-            return { kind = "shown", key = event.key }, REDRAW
-        elseif (event.type == "entered" and not event.blocked) or (event.type == "left" and event.key == state.key) or event.type == "card.left" then
-            local token, effect = timer(hover.HIDE_DELAY)
+        if event.type == "entered" then
+            return onto(state, event.key, event.blocked)
+        elseif (event.type == "left" and event.key == state.key) or event.type == "card.left" then
+            local token, effect = timer(hover.CROSS)
             return { kind = "leaving", key = state.key, token = token }, { effect }
         elseif event.type == "card.entered" then
             return { kind = "held", key = state.key }, {}
         end
         return state, {}
     elseif state.kind == "leaving" then
-        if event.type == "entered" and event.blocked then
-            return { kind = "shown", key = event.key }, if event.key ~= state.key then REDRAW else {}
+        if event.type == "entered" then
+            return onto(state, event.key, event.blocked)
         elseif event.type == "card.entered" then
             return { kind = "held", key = state.key }, {}
         elseif event.type == "timer" and event.token == state.token then
@@ -95,20 +83,8 @@ function hover.step(state: State, event: Event): (State, { Effect })
         end
         return state, {}
     else -- held
-        local next = state.next
-        if event.type == "entered" then
-            if event.key == state.key then
-                return { kind = "held", key = state.key }, {}
-            end
-            local token, effect = timer(hover.SHOW_DELAY)
-            return { kind = "held", key = state.key, next = { row = event.key, blocked = event.blocked, token = token } }, { effect }
-        elseif (event.type == "left" and next and event.key == next.row) or event.type == "card.entered" then
-            return { kind = "held", key = state.key }, {}
-        elseif event.type == "timer" and next and event.token == next.token then
-            if next.blocked then
-                return { kind = "shown", key = next.row }, REDRAW
-            end
-            return hover.initial, REDRAW
+        if event.type == "entered" and event.key ~= state.key then
+            return onto(state, event.key, event.blocked)
         end
         return state, {}
     end
