@@ -9,6 +9,7 @@
 
 local ui = require("@opencode/ui")
 local model = require("./model")
+local reply = require("./reply")
 
 export type Env = {
     I18n: I18nService,
@@ -26,8 +27,30 @@ export type Env = {
     serverName: (serverId: string) -> string,
     open: (entry: model.Entry) -> (),
     hover: (entry: model.Entry, entered: boolean) -> (),
-    -- The pointer entered or left the context card.
+    -- The pointer entered or left the reply card.
     hoverCard: (entered: boolean) -> (),
+    -- Replying from the card: the fields typed answers go in (one per typable question, in
+    -- order), a form's draft and its answer so far, and what is being sent.
+    answers: { Editor },
+    -- Which question of a form shows (1-based), and moving to another.
+    tab: (b: model.Question) -> number,
+    setTab: (b: model.Question, tab: number) -> (),
+    -- Goes to the next question, or sends the answers from the last.
+    advance: (b: model.Question) -> (),
+    -- Whether a question has an answer yet, and which answer field is a question's.
+    answered: (b: model.Question, f: model.Field) -> boolean,
+    typedIndex: (b: model.Question, f: model.Field) -> number,
+    -- Where the card shows, kept from when it first showed.
+    cardTop: (key: string, top: number) -> number,
+    -- Gives an answer field the keyboard.
+    focusAnswer: (field: Editor) -> (),
+    draft: (b: model.Question) -> reply.Draft,
+    answer: (b: model.Question) -> { [string]: any }?,
+    sending: { kind: string, id: string?, choice: string? },
+    pick: (b: model.Question, f: model.Field, value: string) -> (),
+    submit: (b: model.Question) -> (),
+    cancel: (b: model.Question) -> (),
+    decide: (b: model.Permission, decision: string) -> (),
     -- A press beside the list, where no context card shows.
     dismiss: () -> (),
     toggleMore: () -> (),
@@ -44,7 +67,7 @@ local LIST_MAX_H = 520
 local WIDTH = 320
 -- The context card's width, and the room the popover always keeps for it beside the list: the
 -- popover never changes size as the card comes and goes, so nothing in it moves.
-local HOVER_W = 280
+local HOVER_W = 340
 local HOVER_GAP = 6
 -- The filter row and the hairline over it.
 local FOOT_H = 37
@@ -109,8 +132,9 @@ local LINE = textStyle(12, "text-weak")
 local LINE_ON = textStyle(12, "text-on-accent", nil, 0.84)
 local AGE = table.freeze({ size = 12, lineHeight = 16, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
 local AGE_ON = table.freeze({ size = 12, lineHeight = 16, color = "text-on-accent", opacity = 0.84, tabular = true, noWrap = true } :: UiTextProps)
-local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 4, fill = "surface-2" } :: UiBoxProps)
-local CALLOUT_ON = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 4, fill = ui.hex("#FFFFFF24") } :: UiBoxProps)
+-- What a blocked card waits for, in an outlined box.
+local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, border = "border-weak" } :: UiBoxProps)
+local CALLOUT_ON = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, border = ui.hex("#FFFFFF59") } :: UiBoxProps)
 local CALLOUT_HEAD = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-chrome", noWrap = true, truncate = true } :: UiTextProps)
 local CALLOUT_HEAD_ON = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-on-accent", noWrap = true, truncate = true } :: UiTextProps)
 local CALLOUT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", wrap = true, w = "full" } :: UiTextProps)
@@ -135,26 +159,45 @@ local EMPTY_TEXT = table.freeze({ size = 13, color = "text-faint" } :: UiTextPro
 -- field, a hairline between it and the list.
 local SEARCH = table.freeze({ key = "inbox-pill-search", w = "full", h = 36, pl = 14, pr = 10, gap = 8, align = "center" } :: UiBoxProps)
 
+-- The reply card, as Rune's question dock draws a question (its composer style,
+-- `question-answer-composer.css`): 10 pt corners, 16 pt in, the question as its heading with the
+-- progress and × at its end, borderless answer rows that reach 6 pt from the card's edges, and
+-- under them a bar with the typed answer and the next or send button.
 local HOVER = table.freeze({
     key = "inbox-pill-hover",
     w = HOVER_W,
-    px = 12,
-    py = 10,
-    gap = 2,
-    radius = INSET + 4,
+    maxH = LIST_MAX_H + FOOT_H,
+    scrollY = true,
+    pl = 16,
+    pr = 16,
+    pt = 10,
+    pb = 8,
+    gap = 4,
+    radius = 10,
     fill = "surface-1",
     shadow = "floating",
 } :: UiBoxProps)
-local HOVER_HEAD = table.freeze({ w = "full", gap = 8, align = "start" } :: UiBoxProps)
-local HOVER_TITLE = table.freeze({ size = 13, weight = "medium", lineHeight = 18, color = "text-chrome", wrap = true, grow = 1, shrink = true, minW = 0, dir = "auto" } :: UiTextProps)
-local HOVER_PLACE = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", noWrap = true, truncate = true } :: UiTextProps)
-local HOVER_TEXT = table.freeze({ size = 12, lineHeight = 17, color = "text-weak", wrap = true, w = "full", mt = 8 } :: UiTextProps)
-local HOVER_OPTS = table.freeze({ w = "full", gap = 2, mt = 6 } :: UiBoxProps)
-local HOVER_OPT = table.freeze({ w = "full", px = 8, py = 4, radius = 4, fill = "surface-2" } :: UiBoxProps)
-local HOVER_OPT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-chrome", wrap = true } :: UiTextProps)
-local HOVER_DIR = table.freeze({ size = 11, lineHeight = 14, color = "text-faint", mono = true, mt = 8, noWrap = true, truncate = true } :: UiTextProps)
-local BADGE = table.freeze({ px = 6, h = 18, radius = 4, fill = "surface-3", align = "center" } :: UiBoxProps)
-local BADGE_TEXT = table.freeze({ size = 11, weight = "medium", lineHeight = 14, color = "text-chrome", noWrap = true } :: UiTextProps)
+local HEADER = table.freeze({ w = "full", gap = 12, align = "start" } :: UiBoxProps)
+local HEADING = table.freeze({ size = 13, weight = "medium", lineHeight = 16, color = "text-chrome", wrap = true, grow = 1, shrink = true, minW = 0, pt = 6, dir = "auto" } :: UiTextProps)
+local ACTIONS = table.freeze({ gap = 8, align = "center", mr = -3 } :: UiBoxProps)
+local CLOSE = table.freeze({ key = "ans-dismiss", role = "button", w = 28, h = 28, radius = 6, center = true, hover = "surface-hover", press = "surface-press", hoverTransition = "instant" } :: UiBoxProps)
+local SEGMENTS = table.freeze({ gap = 2, align = "center" } :: UiBoxProps)
+local SEGMENT = table.freeze({ w = 20, h = 20, radius = 4, center = true, role = "button", hover = "surface-hover", hoverTransition = "instant" } :: UiBoxProps)
+local OPTIONS = table.freeze({ w = "full", gap = 1, ml = -10, mr = -6 } :: UiBoxProps)
+local OPTION = table.freeze({ w = "full", minH = 34, px = 10, py = 7, gap = 10, align = "start", radius = 6, role = "button", hoverTransition = "instant" } :: UiBoxProps)
+local MARK_SLOT = table.freeze({ w = 16, h = 20, center = true } :: UiBoxProps)
+local OPTION_TEXTS = table.freeze({ grow = 1, shrink = true, minW = 0, gap = 2 } :: UiBoxProps)
+local LABEL = table.freeze({ size = 13, lineHeight = 20, color = "text-chrome", wrap = true, w = "full", dir = "auto" } :: UiTextProps)
+local DESC = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", wrap = true, w = "full", dir = "auto" } :: UiTextProps)
+local BAR = table.freeze({ w = "full", mt = 6, pl = 10, pr = 4, py = 4, gap = 4, minH = 38, align = "center", radius = 10, border = "border-weak" } :: UiBoxProps)
+local ADVANCE = table.freeze({ key = "ans-submit", role = "button", w = 28, h = 28, radius = 6, center = true, hoverTransition = "instant" } :: UiBoxProps)
+-- A permission: what it wants to do, the tool's arguments, and the three answers.
+local REQUEST = table.freeze({ size = 13, weight = "medium", lineHeight = 16, color = "text-chrome", wrap = true, w = "full", pt = 6, dir = "auto" } :: UiTextProps)
+local ARGS = table.freeze({ w = "full", mt = 6, px = 10, py = 8, gap = 1, radius = 6, border = "border-weak" } :: UiBoxProps)
+local ARG = table.freeze({ size = 11, lineHeight = 15, color = "text-weak", mono = true, wrap = true, w = "full" } :: UiTextProps)
+local FOOTER = table.freeze({ w = "full", mt = 10, mb = 2, gap = 6, align = "center", justify = "end" } :: UiBoxProps)
+-- The most of a permission's arguments the card lists.
+local MAX_ARGS = 8
 
 local M = {}
 
@@ -272,63 +315,225 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
     }, kids)
 end
 
-local function badge(I18n: I18nService, e: model.Entry): ui.Node
-    local name = if waits(e) then "badge.blocked"
-        elseif e.status == "working" then "badge.working"
-        elseif e.status == "failed" then "badge.failed"
-        elseif e.status == "unread" then "badge.unread"
-        else "badge.done"
-    return ui.row(BADGE, { ui.text(I18n:T(name), BADGE_TEXT) })
+local function lines(text: string, chars: number): number
+    return math.max(1, math.ceil((utf8.len(text) or #text) / chars))
 end
 
--- About how tall the context card draws, so it can stay inside the popover's height.
-local function hovercardHeight(e: model.Entry): number
-    local lines = function(text: string, chars: number): number
-        return math.max(1, math.ceil((utf8.len(text) or #text) / chars))
-    end
-    local h = 10 + lines(e.session.title, 30) * 18 + 16 + 8 + 14 + 8 + 10
-    local blocked = e.blocked
-    if waits(e) and blocked then
-        h += lines(blocked.text, 40) * 17
-        for _, o in blocked.options do
-            h += 2 + 8 + lines(o, 36) * 16
+-- About how tall the reply card draws, so it can stay inside the popover's height.
+local function hovercardHeight(env: Env, e: model.Entry): number
+    local b = e.blocked
+    if b == nil then
+        return 10 + 22 + 40 + 8
+    elseif b.kind == "permission" then
+        local h = 10 + 6 + lines(b.text, 40) * 16 + 12 + 28 + 8
+        if #b.input > 0 then
+            h += 22 + math.min(#b.input, MAX_ARGS) * 15
         end
-        h += if #blocked.options > 0 then 6 else 0
-    else
-        h += 17
+        return h
     end
-    return h
+    local f = b.fields[env.tab(b)]
+    if f == nil then
+        return 80
+    end
+    local h = 10 + 6 + lines(if f.description ~= "" then f.description else f.title, 34) * 16 + 4
+    for _, o in reply.options(f, env.I18n) do
+        h += 15 + lines(o.label, 32) * 20 + (if o.description then 2 + lines(o.description, 36) * 16 else 0)
+    end
+    return h + 44 + 8
 end
 
-local function hovercard(env: Env, e: model.Entry): ui.Node
+-- An answer's mark (`question-option-check`): a circle for one answer, a square for several,
+-- accent with a dot or a tick once picked.
+local function mark(multi: boolean, on: boolean, busy: boolean): ui.Node
+    if busy then
+        return ui.box(MARK_SLOT, { ui.loader({ size = 12 }) })
+    end
+    local radius = if multi then 4 else 8
+    if on then
+        local inner = if multi then ui.icon("check", { size = 14, color = "icon-on-accent" }) else ui.box({ w = 6, h = 6, radius = 3, fill = "icon-on-accent" })
+        return ui.box(MARK_SLOT, { ui.box({ w = 16, h = 16, radius = radius, center = true, fill = "accent" }, { inner }) })
+    end
+    return ui.box(MARK_SLOT, { ui.box({ w = 16, h = 16, radius = radius, fill = "surface-1", border = "border-strong" }) })
+end
+
+local function questionBody(v: View, env: Env, b: model.Question, kids: { ui.Node })
     local I18n = env.I18n
-    local s = e.session
-    local title = if s.title ~= "" then s.title else I18n:T("untitled")
-    local kids: { ui.Node } = {
-        ui.row(HOVER_HEAD, { ui.text(title, HOVER_TITLE), badge(I18n, e) }),
-        ui.text(I18n:T("hover.place", { folder = model.folder(s.directory), server = env.serverName(s.serverId) }), HOVER_PLACE),
-    }
-    local blocked = e.blocked
-    if waits(e) then
-        local heading = I18n:T(if e.status == "approval" then "waiting.permission" else "waiting.answer")
-        table.insert(kids, ui.text(if blocked and blocked.text ~= "" then blocked.text else heading, HOVER_TEXT))
-        if blocked and #blocked.options > 0 then
-            local opts: { ui.Node } = {}
-            for _, o in blocked.options do
-                table.insert(opts, ui.box(HOVER_OPT, { ui.text(o, HOVER_OPT_TEXT) }))
-            end
-            table.insert(kids, ui.col(HOVER_OPTS, opts))
-        end
-    else
-        local secs = math.max(0, math.floor((env.now - e.since) / 1000))
-        local name = if e.status == "working" then "hover.working"
-            elseif e.status == "failed" then "hover.failed"
-            elseif e.status == "unread" then "hover.unread"
-            else "hover.done"
-        local text = if secs < 60 then I18n:T(name .. ".now") else I18n:T(name, { time = age(I18n, env.now - e.since) })
-        table.insert(kids, ui.text(text, HOVER_TEXT))
+    local draft = env.draft(b)
+    local sending = env.sending
+    local busy = sending.kind == "sending" and sending.id == b.id
+    local tab = env.tab(b)
+    local f = b.fields[tab]
+    if f == nil then
+        return
     end
-    table.insert(kids, ui.text(model.short(s.directory), HOVER_DIR))
+    local last = tab == #b.fields
+    local multi = f.kind == "multi"
+    local question = if f.description ~= "" then f.description else f.title
+
+    -- The heading: the question, then the progress (several questions) and ×.
+    local actions: { ui.Node } = {}
+    if #b.fields > 1 then
+        local segments: { ui.Node } = {}
+        for i, g in b.fields do
+            local done = env.answered(b, g)
+            table.insert(segments, ui.box(SEGMENT, {
+                key = `ans-seg-{i}`,
+                label = I18n:T("answer.question", { number = i }),
+                onPress = v:Handler(function()
+                    env.setTab(b, i)
+                end),
+            }, { ui.box({ w = 14, h = 2, fill = if i == tab then "icon-weak" elseif done then "accent" else "surface-4" }) }))
+        end
+        table.insert(actions, ui.row(SEGMENTS, segments))
+    end
+    table.insert(actions, ui.row(CLOSE, {
+        label = I18n:T("answer.dismiss"),
+        help = I18n:T("answer.dismiss"),
+        disabled = busy,
+        onPress = v:Handler(function()
+            env.cancel(b)
+        end),
+    }, { if busy and sending.choice == "dismiss" then ui.loader({ size = 14 }) else ui.icon("close", { size = 16, color = "icon-weak" }) }))
+    table.insert(kids, ui.row(HEADER, { ui.text(question, HEADING), ui.row(ACTIONS, actions) }))
+
+    -- The answers.
+    local options: { ui.Node } = {}
+    for _, o in reply.options(f, I18n) do
+        local on = reply.picked(draft, f.key, o.value)
+        local texts: { ui.Node } = { ui.text(o.label, LABEL) }
+        if o.description then
+            table.insert(texts, ui.text(o.description, DESC))
+        end
+        table.insert(options, ui.row(OPTION, {
+            key = `ans-{f.key}-{o.value}`,
+            label = o.label,
+            disabled = busy,
+            align = if o.description then "start" else "center",
+            fill = if on then "surface-3" else nil,
+            hover = if on then nil else "surface-hover",
+            press = "surface-press",
+            onPress = v:Handler(function()
+                env.pick(b, f, o.value)
+            end),
+        }, { mark(multi, on, busy and sending.choice == `{f.key}={o.value}`), ui.col(OPTION_TEXTS, texts) }))
+    end
+    if #options > 0 then
+        table.insert(kids, ui.col(OPTIONS, options))
+    end
+
+    -- The bar: the typed answer and the next or send button. A single question answered with one
+    -- pick needs neither: the pick sends it.
+    local field: Editor? = nil
+    if reply.typable(f) then
+        field = env.answers[env.typedIndex(b, f)]
+    end
+    -- One answer to pick and no typing: the pick sends it (a lone question) or goes on.
+    if field == nil and not multi and (reply.instant(b) or not last) then
+        return
+    end
+    local bar: { ui.Node } = {}
+    if field then
+        table.insert(bar, ui.row({
+            key = `ans-typed-row-{f.key}`,
+            grow = 1,
+            shrink = true,
+            minW = 0,
+            minH = 28,
+            align = "center",
+            onPress = v:Handler(function()
+                env.focusAnswer(field)
+            end),
+        }, {
+            ui.field({
+                key = `ans-typed-{f.key}`,
+                editor = field,
+                variant = "bare",
+                placeholder = I18n:T(if f.kind == "number" then "answer.number" elseif #f.options > 0 then "answer.custom" else "answer.text"),
+                label = question,
+                disabled = busy,
+                grow = 1,
+            }),
+        }))
+    end
+    local ready = not last or env.answer(b) ~= nil
+    local sendingNow = busy and sending.choice == "submit"
+    table.insert(bar, ui.row(ADVANCE, {
+        label = I18n:T(if last then "answer.send" else "answer.next"),
+        help = I18n:T(if last then "answer.send" else "answer.next"),
+        disabled = busy or not ready,
+        opacity = if ready then nil else 0.4,
+        fill = if last then "surface-inverse" else "surface-3",
+        hover = if ready and not last then "surface-hover" else nil,
+        onPress = v:Handler(function()
+            env.advance(b)
+        end),
+    }, {
+        if sendingNow then ui.loader({ size = 14 })
+            else ui.icon(if last then "arrow-up" else "arrow-right", { size = 16, color = if last then "bg-base" else "icon-base" }),
+    }))
+    table.insert(kids, ui.row(if field then BAR else FOOTER, bar))
+end
+
+local function permissionBody(v: View, env: Env, b: model.Permission, kids: { ui.Node })
+    local I18n = env.I18n
+    local sending = env.sending
+    local busy = sending.kind == "sending" and sending.id == b.id
+    table.insert(kids, ui.text(if b.text ~= "" then b.text else I18n:T("waiting.permission"), REQUEST))
+    if #b.input > 0 then
+        local args: { ui.Node } = {}
+        for i, line in b.input do
+            if i > MAX_ARGS then
+                break
+            end
+            table.insert(args, ui.text(line, ARG))
+        end
+        table.insert(kids, ui.col(ARGS, args))
+    end
+    local function answer(decision: string, label: string, variant: ButtonVariant): ui.Node
+        return ui.button({
+            key = `perm-{decision}`,
+            text = I18n:T(label),
+            variant = variant,
+            size = "small",
+            disabled = busy,
+            loading = busy and sending.choice == decision,
+            onPress = v:Handler(function()
+                env.decide(b, decision)
+            end),
+        })
+    end
+    table.insert(kids, ui.row(FOOTER, {
+        answer("reject", "permission.deny", "ghost"),
+        answer("always", "permission.always", "neutral"),
+        answer("once", "permission.once", "primary"),
+    }))
+end
+
+-- The reply card of a blocked session: the question with its answers, or the permission request
+-- with its decisions, answerable here.
+local function hovercard(v: View, env: Env, e: model.Entry): ui.Node
+    local I18n = env.I18n
+    local kids: { ui.Node } = {}
+    local b = e.blocked
+    if b and b.kind == "question" then
+        questionBody(v, env, b, kids)
+    elseif b and b.kind == "permission" then
+        permissionBody(v, env, b, kids)
+    else
+        -- What it waits for isn't known here (another server's session): answer it in its tab.
+        table.insert(kids, ui.text(I18n:T(if e.status == "approval" then "waiting.permission" else "waiting.answer"), REQUEST))
+        table.insert(kids, ui.row(FOOTER, {
+            ui.button({
+                key = "ans-open",
+                text = I18n:T("answer.open"),
+                variant = "primary",
+                size = "small",
+                onPress = v:Handler(function()
+                    env.open(e)
+                end),
+            }),
+        }))
+    end
     return ui.col(HOVER, kids)
 end
 
@@ -411,18 +616,16 @@ function M.render(v: View, env: Env): ui.Node
     local listH = math.min(y + INSET, LIST_MAX_H) + FOOT_H
     local h = hovered
     local slot: { ui.Node } = {}
-    if h then
-        local top = math.max(0, math.min(hoveredTop, listH - hovercardHeight(h)))
+    if h and waits(h) then
+        -- Where it first showed, so rows moving under it don't move it while it's being answered.
+        local top = env.cardTop(M.key(h), math.max(0, math.min(hoveredTop, listH - hovercardHeight(env, h))))
         table.insert(slot, ui.box({
-            key = "inbox-pill-hover-pin",
+            key = `inbox-pill-hover-pin-{M.key(h)}`,
             pin = { top = top, right = 0 },
             onHover = v:Handler(function(ev)
                 env.hoverCard(ev.entered == true)
             end),
-            onPress = v:Handler(function()
-                env.open(h)
-            end),
-        }, { hovercard(env, h) }))
+        }, { hovercard(v, env, h) }))
     end
     local beside = ui.box({
         key = "inbox-pill-hover-slot",

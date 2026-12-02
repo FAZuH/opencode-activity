@@ -8,12 +8,29 @@
 
 export type Status = "approval" | "input" | "working" | "failed" | "unread" | "idle"
 
--- What a blocked session waits for: the question or the permission request, and its answers.
-export type Blocked = {
-    kind: "permission" | "question",
-    text: string,
-    options: { string },
+-- One choice of a question's field.
+export type Option = { value: string, label: string, description: string? }
+
+-- One question of a form: `title` is its short header, `description` the question itself.
+export type Field = {
+    key: string,
+    title: string,
+    description: string,
+    kind: "text" | "number" | "boolean" | "multi",
+    options: { Option },
+    -- It takes a typed answer beside its options.
+    custom: boolean,
+    required: boolean,
 }
+
+-- A pending form (the question tool's), on `sessionId`: the session that asked, maybe a subagent's.
+export type Question = { kind: "question", id: string, sessionId: string, title: string, text: string, fields: { Field } }
+
+-- A pending permission request: `text` says what it wants to do, `input` the tool's arguments.
+export type Permission = { kind: "permission", id: string, sessionId: string, text: string, input: { string } }
+
+-- What a blocked session waits for.
+export type Blocked = Question | Permission
 
 -- What the app's own server says about one of its sessions: when its last run ended, when
 -- someone last looked at it, and when its current run started (ms since the Unix epoch).
@@ -128,9 +145,12 @@ function M.sections(list: { Session }, limit: number, extra: Extra): Sections
         local idle = read and read.idle
         local viewed = read and read.viewed
         local unread = idle ~= nil and (viewed == nil or idle > viewed) and not extra.routed[s.id]
-        local status: Status = if f.approval
+        -- What the server has pending counts too: the app marks a session waiting only while a
+        -- window has it loaded.
+        local pending = if s.serverId == "local" then extra.blocked[s.id] else nil
+        local status: Status = if f.approval or (pending and pending.kind == "permission")
             then "approval"
-            elseif f.input then "input"
+            elseif f.input or (pending and pending.kind == "question") then "input"
             elseif f.busy then "working"
             elseif s.status == "error" then "failed"
             elseif unread then "unread"

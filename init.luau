@@ -16,6 +16,7 @@ local ui = require("@opencode/ui")
 local model = require("@self/model")
 local view = require("@self/view")
 local hover = require("@self/hover")
+local reply = require("@self/reply")
 
 local ITEM = "inbox"
 local POPOVER = "inbox"
@@ -33,6 +34,10 @@ local RECENT_LIMIT = 10
 local RECENT_MAX = 60
 -- The app's own server's sessions read for their read marks and run starts.
 local READ_LIMIT = 200
+-- The most folders asked for pending questions and permissions per read.
+local MAX_DIRS = 40
+-- Fields for typed answers on the reply card: one per question that takes one, reused across cards.
+local ANSWER_FIELDS = 6
 -- How long a burst of server events settles before the plugin reads again.
 local SETTLE = 0.4
 -- The server events that change what a card shows.
@@ -49,6 +54,10 @@ local EVENTS = {
 }
 
 type ReadState = "idle" | "running" | "again"
+
+-- A reply on its way to the server: `choice` is what was pressed (a decision, an option, submit
+-- or dismiss), so its control shows the spinner.
+type Sending = { kind: "idle" } | { kind: "sending", id: string, choice: string, attempt: number }
 
 local function num(v: any): number?
     return if type(v) == "number" then v else nil
@@ -71,20 +80,59 @@ return plugin.defineWindow(function(ctx)
     local Layout = ctx:GetService("Layout")
     local Commands = ctx:GetService("Commands")
     local Dialog = ctx:GetService("Dialog")
+    local Toast = ctx:GetService("Toast")
 
     local expanded = Store:Value("recentExpanded", false)
     local changed = ctx:CreateSignal()
     local filter = ctx:CreateEditor()
+    local answers: { Editor } = {}
+    for i = 1, ANSWER_FIELDS do
+        answers[i] = ctx:CreateEditor()
+    end
+    -- One field holds the keyboard at a time. A plugin field keeps claiming focus while its editor
+    -- says it's focused, so a field taking focus clears the others' (else Filter takes it back).
+    local editors: { Editor } = { filter }
+    for _, field in answers do
+        table.insert(editors, field)
+    end
+    local function focusOnly(target: Editor)
+        for _, field in editors do
+            if field ~= target and field:Focused() then
+                field:Blur()
+            end
+        end
+        if not target:Focused() then
+            target:Focus()
+        end
+    end
+    for _, field in editors do
+        field.FocusChanged:Connect(function(on: boolean)
+            if on then
+                focusOnly(field)
+            end
+        end)
+    end
 
     local sections = model.empty()
     local extra = model.emptyExtra()
     local digest = ""
-    -- Which card's context shows beside the list (`hover.luau`).
+    -- Which blocked session's reply card shows beside the list (`hover.luau`), and where.
     local hoverState = hover.initial
+    local frozenTop: { key: string, top: number }? = nil
     local hoverStep: (event: hover.Event) -> ()
     hoverStep = function(event)
+        local before = hover.shown(hoverState)
         local next, effects = hover.step(hoverState, event)
         hoverState = next
+        -- Another card (or none): the typed answers were the last card's, and it shows anew.
+        if hover.shown(hoverState) ~= before then
+            frozenTop = nil
+            for _, field in answers do
+                if field:Text() ~= "" then
+                    field:SetText("")
+                end
+            end
+        end
         for _, effect in effects do
             if effect.type == "redraw" then
                 changed:Fire()
@@ -154,46 +202,65 @@ return plugin.defineWindow(function(ctx)
         return `?location%5Bdirectory%5D={Server:EncodeUri(directory)}`
     end
 
-    local function permissionOf(item: any): model.Blocked
+    -- `permission.asked`'s request, as Rune's dock reads it (`opencode-kit` `parse_permission`): its
+    -- message, else the action and what it acts on, and the tool's arguments as `key: value` lines.
+    local function permissionOf(item: any): model.Permission?
+        if str(item.id) == nil then
+            return nil
+        end
         local resources = if type(item.resources) == "table" then table.concat(item.resources, ", ") else ""
-        local text = str(item.message) or (if resources ~= "" then `{item.action or ""}: {resources}` else (str(item.action) or ""))
-        return {
-            kind = "permission",
-            text = text,
-            options = { I18n:T("permission.once"), I18n:T("permission.always"), I18n:T("permission.deny") },
-        }
-    end
-
-    local function optionLabel(o: any): string?
-        if type(o) == "string" then
-            return o
-        elseif type(o) == "table" then
-            return str(o.label) or str(o.title) or str(o.value) or str(o.name)
-        end
-        return nil
-    end
-
-    local function questionOf(item: any): model.Blocked
-        local field: any = nil
-        if type(item.fields) == "table" then
-            for _, f in item.fields do
-                if type(f) == "table" and not f.hidden and (str(f.title) or str(f.description)) then
-                    field = f
-                    break
+        local action = str(item.action) or ""
+        local text = str(item.message) or (if resources ~= "" then `{action}: {resources}` else action)
+        local input: { string } = {}
+        local args = type(item.metadata) == "table" and item.metadata.input
+        if type(args) == "table" then
+            for k, v in args do
+                if type(k) == "string" then
+                    table.insert(input, `{k}: {if type(v) == "string" then v else tostring(v)}`)
                 end
             end
+            table.sort(input)
         end
-        local text = (field and (str(field.title) or str(field.description))) or str(item.title) or ""
-        local options: { string } = {}
-        if field and type(field.options) == "table" then
-            for _, o in field.options do
-                local label = optionLabel(o)
-                if label then
-                    table.insert(options, label)
+        return { kind = "permission", id = item.id, sessionId = item.sessionID, text = text, input = input }
+    end
+
+    -- A pending form, as Rune's dock reads it (`parse_form`): its shown fields, each a short
+    -- header (`title`) over the question (`description`), with its options.
+    local function questionOf(item: any): model.Question?
+        if str(item.id) == nil or (type(item.state) == "table" and item.state.status ~= nil and item.state.status ~= "pending") then
+            return nil
+        end
+        local fields: { model.Field } = {}
+        for _, f in (if type(item.fields) == "table" then item.fields else {}) do
+            if type(f) ~= "table" or f.hidden == true or f.type == "external" or str(f.key) == nil then
+                continue
+            end
+            local options: { model.Option } = {}
+            for _, o in (if type(f.options) == "table" then f.options else {}) do
+                if type(o) == "table" and (str(o.value) or str(o.label)) then
+                    local value = str(o.value) or str(o.label) :: string
+                    table.insert(options, { value = value, label = str(o.label) or value, description = str(o.description) })
+                elseif type(o) == "string" then
+                    table.insert(options, { value = o, label = o })
                 end
             end
+            local kind = if f.type == "boolean" then "boolean"
+                elseif f.type == "number" or f.type == "integer" then "number"
+                elseif f.type == "multiselect" then "multi"
+                else "text"
+            table.insert(fields, {
+                key = f.key,
+                title = str(f.title) or "",
+                description = str(f.description) or "",
+                kind = kind,
+                options = options,
+                custom = f.custom == true,
+                required = f.required == true,
+            })
         end
-        return { kind = "question", text = text, options = options }
+        local first = fields[1]
+        local text = (first and (if first.description ~= "" then first.description else first.title)) or str(item.title) or ""
+        return { kind = "question", id = item.id, sessionId = item.sessionID, title = str(item.title) or "", text = text, fields = fields }
     end
 
     local function readOnce()
@@ -232,14 +299,29 @@ return plugin.defineWindow(function(ctx)
             return cur
         end
 
+        -- The folders to ask for pending questions and permissions: every folder a recent root
+        -- session of the app's own server works in, newest first, and any the app already knows
+        -- has a session waiting.
         local blocked: { [string]: model.Blocked } = {}
-        local dirs: { [string]: boolean } = {}
-        for _, e in sections.needs do
-            if e.session.serverId == "local" and e.session.directory ~= "" then
-                dirs[e.session.directory] = true
+        local dirs: { string } = {}
+        local seen: { [string]: boolean } = {}
+        local function want(dir: any)
+            if type(dir) == "string" and dir ~= "" and not seen[dir] and #dirs < MAX_DIRS then
+                seen[dir] = true
+                table.insert(dirs, dir)
             end
         end
-        for dir in dirs do
+        for _, e in sections.needs do
+            if e.session.serverId == "local" then
+                want(e.session.directory)
+            end
+        end
+        for _, s in json.data do
+            if type(s) == "table" and s.parentID == nil and type(s.location) == "table" then
+                want(s.location.directory)
+            end
+        end
+        for _, dir in dirs do
             local perms = get("/api/permission/request" .. location(dir))
             if type(perms) == "table" and type(perms.data) == "table" then
                 for _, item in perms.data do
@@ -260,6 +342,7 @@ return plugin.defineWindow(function(ctx)
             end
         end
         extra.blocked = blocked
+        recompute()
     end
 
     -- One read at a time: a read asked for while one runs runs once more after it.
@@ -394,6 +477,169 @@ return plugin.defineWindow(function(ctx)
         return I18n:T("server.this")
     end
 
+    ---------------------------------------------------------------------------------------------
+    -- Replying from the reply card, as Rune's own dock replies (`opencode-kit` `reply_form`,
+    -- `reply_permission`, `cancel_form`).
+
+    -- Picks so far, and the question showing, by form id.
+    local drafts: { [string]: reply.Draft } = {}
+    local tabs: { [string]: number } = {}
+
+    local function tabOf(b: model.Question): number
+        return math.clamp(tabs[b.id] or 1, 1, math.max(1, #b.fields))
+    end
+
+    local function setTab(b: model.Question, tab: number)
+        tabs[b.id] = math.clamp(tab, 1, math.max(1, #b.fields))
+        changed:Fire()
+    end
+
+    -- The answer field of question `f`: one per question that takes typing, in order.
+    local function typedIndex(b: model.Question, f: model.Field): number
+        local i = 0
+        for _, g in b.fields do
+            if reply.typable(g) then
+                i += 1
+            end
+            if g == f then
+                return i
+            end
+        end
+        return i
+    end
+    local sending: Sending = { kind = "idle" }
+    local attempts = 0
+
+    -- The typed answers of form `b`'s questions, from the fields, in order.
+    local function draftOf(b: model.Question): reply.Draft
+        local draft = drafts[b.id]
+        if draft == nil then
+            draft = reply.emptyDraft()
+            drafts[b.id] = draft
+        end
+        local i = 0
+        for _, f in b.fields do
+            if reply.typable(f) then
+                i += 1
+                local field = answers[i]
+                draft.typed[f.key] = if field then field:Text() else nil
+            end
+        end
+        return draft
+    end
+
+    local function send(id: string, choice: string, method: HttpMethod, path: string, body: any?)
+        if sending.kind == "sending" then
+            return
+        end
+        attempts += 1
+        local attempt = attempts
+        sending = { kind = "sending", id = id, choice = choice, attempt = attempt }
+        changed:Fire()
+        task.spawn(function()
+            local res = Server:RequestAsync(method, "local:" .. path, body)
+            if sending.kind ~= "sending" or sending.attempt ~= attempt then
+                return
+            end
+            sending = { kind = "idle" }
+            if res.ok then
+                drafts[id] = nil
+                tabs[id] = nil
+                hoverStep({ type = "reset" })
+                read()
+            else
+                Toast:Show({ title = I18n:T("reply.failed"), description = res.error or `HTTP {res.status}`, variant = "error" })
+            end
+            changed:Fire()
+        end)
+    end
+
+    local function formPath(b: model.Question): string
+        return `/api/session/{Server:EncodeUri(b.sessionId)}/form/{Server:EncodeUri(b.id)}`
+    end
+
+    local function submit(b: model.Question)
+        local answer = reply.answer(b.fields, draftOf(b))
+        if answer then
+            send(b.id, "submit", "POST", formPath(b) .. "/reply", { answer = answer })
+        end
+    end
+
+    local function pick(b: model.Question, f: model.Field, value: string)
+        if sending.kind == "sending" then
+            return
+        end
+        if reply.instant(b) then
+            local answer: { [string]: any } = {}
+            answer[f.key] = if f.kind == "boolean" then value == "true" else value
+            drafts[b.id] = drafts[b.id] or reply.emptyDraft()
+            reply.pick(drafts[b.id], f, value)
+            send(b.id, `{f.key}={value}`, "POST", formPath(b) .. "/reply", { answer = answer })
+            return
+        end
+        local draft = drafts[b.id] or reply.emptyDraft()
+        drafts[b.id] = draft
+        reply.pick(draft, f, value)
+        -- One answer to pick: on to the next question, as Rune's dock goes on.
+        if f.kind ~= "multi" and tabOf(b) < #b.fields then
+            tabs[b.id] = tabOf(b) + 1
+        end
+        changed:Fire()
+    end
+
+    local function advance(b: model.Question)
+        if tabOf(b) < #b.fields then
+            setTab(b, tabOf(b) + 1)
+        else
+            submit(b)
+        end
+    end
+
+    local function answered(b: model.Question, f: model.Field): boolean
+        local draft = draftOf(b)
+        local typed = draft.typed[f.key]
+        return #(draft.picks[f.key] or {}) > 0 or (typed ~= nil and string.match(typed, "%S") ~= nil)
+    end
+
+    -- The card shows exactly one form, so Enter in any of its fields submits it when it's answered.
+    local function shownQuestion(): model.Question?
+        local key = hover.shown(hoverState)
+        if key == nil then
+            return nil
+        end
+        for _, e in sections.needs do
+            local b = e.blocked
+            if view.key(e) == key and b and b.kind == "question" then
+                return b
+            end
+        end
+        return nil
+    end
+    for _, field in answers do
+        field.Changed:Connect(function()
+            changed:Fire()
+        end)
+        field.Submitted:Connect(function()
+            local b = shownQuestion()
+            if b then
+                advance(b)
+            end
+        end)
+    end
+
+    -- While an answer is being typed or sent, resting on another row doesn't take the card away.
+    local function locked(): boolean
+        if sending.kind == "sending" then
+            return true
+        end
+        for _, field in answers do
+            if field:Focused() then
+                return true
+            end
+        end
+        return false
+    end
+
     ctx:AddPopover({
         id = POPOVER,
         title = I18n:T("inbox"),
@@ -419,7 +665,11 @@ return plugin.defineWindow(function(ctx)
                     open = open,
                     hover = function(e, entered)
                         local key = view.key(e)
-                        hoverStep(if entered then { type = "entered", key = key } else { type = "left", key = key })
+                        if not entered then
+                            hoverStep({ type = "left", key = key })
+                        elseif not (hoverState.kind == "held" and locked()) then
+                            hoverStep({ type = "entered", key = key, blocked = e.status == "approval" or e.status == "input" })
+                        end
                     end,
                     hoverCard = function(entered)
                         hoverStep(if entered then { type = "card.entered" } else { type = "card.left" })
@@ -430,6 +680,34 @@ return plugin.defineWindow(function(ctx)
                     end,
                     toggleMore = function()
                         expanded:Set(not more)
+                    end,
+                    answers = answers,
+                    tab = tabOf,
+                    setTab = setTab,
+                    advance = advance,
+                    answered = answered,
+                    typedIndex = typedIndex,
+                    cardTop = function(key, top)
+                        local frozen = frozenTop
+                        if frozen and frozen.key == key then
+                            return frozen.top
+                        end
+                        frozenTop = { key = key, top = top }
+                        return top
+                    end,
+                    focusAnswer = focusOnly,
+                    draft = draftOf,
+                    answer = function(b)
+                        return reply.answer(b.fields, draftOf(b))
+                    end,
+                    sending = sending,
+                    pick = pick,
+                    submit = submit,
+                    cancel = function(b)
+                        send(b.id, "dismiss", "DELETE", formPath(b))
+                    end,
+                    decide = function(b, decision)
+                        send(b.id, decision, "POST", `/api/session/{Server:EncodeUri(b.sessionId)}/permission/{Server:EncodeUri(b.id)}/reply`, { decision = decision })
                     end,
                 })
             end)
@@ -509,7 +787,12 @@ return plugin.defineWindow(function(ctx)
                         fill = if open then "surface-press" else nil,
                         onPress = v:Handler(toggle),
                     }, {
-                        ui.icon(if needs > 0 then "inbox-alert" else "inbox", { size = 16, color = if open then "icon-base" else "icon-weak" }),
+                        ui.icon("inbox", { size = 16, color = if open then "icon-base" else "icon-weak" }),
+                        -- Something is blocked on you: a dot on the icon's corner, ringed in the
+                        -- titlebar's color so it reads apart from the tray.
+                        if needs > 0
+                            then ui.box({ key = "inbox-pill-dot", pin = { top = 3, right = 7 }, w = 9, h = 9, radius = 4.5, fill = "accent", border = "bg-weak", borderWidth = 1.5 })
+                            else nil,
                     }),
                 })
             end)
