@@ -4,7 +4,7 @@
 -- (12 pt, faint) on 28 pt rows, labels 12 pt in. Its groups are Blocked, Working and Recent, each row a
 -- session card that a click opens in its tab: the title with the status mark at its end, then the
 -- folder with the age, and for a blocked session what it waits for. The open session's card is
--- the accent. Under the list, a hairline and the filter; beside it, while the pointer rests on a
+-- tinted as a selected row. Under the list, a hairline and the filter; beside it, while the pointer rests on a
 -- card, a card with the session's context.
 
 local ui = require("@opencode/ui")
@@ -27,6 +27,8 @@ export type Env = {
     serverName: (serverId: string) -> string,
     open: (entry: model.Entry) -> (),
     hover: (entry: model.Entry, entered: boolean) -> (),
+    -- The popovers' fill: white in light mode (the window's base), the raised surface in dark.
+    surface: Color,
     -- The pointer entered or left the reply card.
     hoverCard: (entered: boolean) -> (),
     -- Replying from the card: the fields typed answers go in (one per typable question, in
@@ -126,18 +128,12 @@ local function textStyle(size: number, color: Color, weight: FontWeight?, opacit
     }) :: any
 end
 local TITLE = textStyle(13, "text-chrome", "medium")
-local TITLE_ON = textStyle(13, "text-on-accent", "medium")
 local LINE = textStyle(12, "text-weak")
-local LINE_ON = textStyle(12, "text-on-accent", nil, 0.84)
 local AGE = table.freeze({ size = 12, lineHeight = 16, color = "text-faint", tabular = true, noWrap = true } :: UiTextProps)
-local AGE_ON = table.freeze({ size = 12, lineHeight = 16, color = "text-on-accent", opacity = 0.84, tabular = true, noWrap = true } :: UiTextProps)
 -- What a blocked card waits for, in an outlined box.
 local CALLOUT = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, border = "border-weak" } :: UiBoxProps)
-local CALLOUT_ON = table.freeze({ w = "full", mt = 4, px = 8, py = 6, gap = 1, radius = 6, border = ui.hex("#FFFFFF59") } :: UiBoxProps)
 local CALLOUT_HEAD = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-chrome", noWrap = true, truncate = true } :: UiTextProps)
-local CALLOUT_HEAD_ON = table.freeze({ size = 12, weight = "medium", lineHeight = 16, color = "text-on-accent", noWrap = true, truncate = true } :: UiTextProps)
 local CALLOUT_TEXT = table.freeze({ size = 12, lineHeight = 16, color = "text-weak", wrap = true, w = "full" } :: UiTextProps)
-local CALLOUT_TEXT_ON = table.freeze({ size = 12, lineHeight = 16, color = "text-on-accent", opacity = 0.84, wrap = true, w = "full" } :: UiTextProps)
 
 local MORE = table.freeze({
     key = "inbox-pill-more",
@@ -221,15 +217,15 @@ local function dot(size: number, fill: Color, opacity: number?): ui.Node
 end
 
 -- The mark at the title's end: Rune's activity spinner while it works, else a dot.
-local function mark(e: model.Entry, on: boolean): ui.Node?
+local function mark(e: model.Entry): ui.Node?
     if e.status == "working" then
-        return ui.icon("radar", { size = 14, color = if on then "icon-on-accent" else "icon-weak" })
+        return ui.icon("radar", { size = 14, color = "icon-weak" })
     elseif e.status == "failed" then
         return dot(6, "status-danger")
     elseif e.status == "unread" then
-        return dot(6, if on then "icon-on-accent" else "accent")
+        return dot(6, "accent")
     elseif e.status == "idle" then
-        return if on then dot(6, "icon-on-accent", 0.55) else dot(6, "border-strong")
+        return dot(6, "border-strong")
     end
     return nil
 end
@@ -274,32 +270,33 @@ local function card(v: View, env: Env, e: model.Entry): ui.Node
     local s = e.session
     local I18n = env.I18n
     local title = if s.title ~= "" then s.title else I18n:T("untitled")
+    -- The open session's card: Rune's selected-row tint, its text as any other card's.
     local on = env.routed[s.id] == true
-    local head: { ui.Node } = { ui.text(title, if on then TITLE_ON else TITLE) }
-    local m = mark(e, on)
+    local head: { ui.Node } = { ui.text(title, TITLE) }
+    local m = mark(e)
     if m then
         table.insert(head, m)
     end
-    local foot: { ui.Node } = { ui.text(line(env, e), if on then LINE_ON else LINE) }
+    local foot: { ui.Node } = { ui.text(line(env, e), LINE) }
     if e.status ~= "working" then
-        table.insert(foot, ui.text(age(I18n, env.now - e.since), if on then AGE_ON else AGE))
+        table.insert(foot, ui.text(age(I18n, env.now - e.since), AGE))
     end
     local kids: { ui.Node } = { ui.row(LINE1, head), ui.row(LINE2, foot) }
     if waits(e) then
         local heading = I18n:T(if e.status == "approval" then "waiting.permission" else "waiting.answer")
         local text = calloutText(e)
-        local body: { ui.Node } = { ui.text(heading, if on then CALLOUT_HEAD_ON else CALLOUT_HEAD) }
+        local body: { ui.Node } = { ui.text(heading, CALLOUT_HEAD) }
         if text then
-            table.insert(body, ui.text(text, if on then CALLOUT_TEXT_ON else CALLOUT_TEXT))
+            table.insert(body, ui.text(text, CALLOUT_TEXT))
         end
-        table.insert(kids, ui.col(if on then CALLOUT_ON else CALLOUT, body))
+        table.insert(kids, ui.col(CALLOUT, body))
     end
     return ui.col(CARD, {
         key = `row-{M.key(e)}`,
         label = title,
-        fill = if on then "accent" else nil,
+        fill = if on then "surface-selected" else nil,
         hover = if on then nil else "surface-hover",
-        press = if on then nil else "surface-press",
+        press = "surface-press",
         onPress = v:Handler(function()
             env.open(e)
         end),
@@ -536,7 +533,7 @@ local function hovercard(v: View, env: Env, e: model.Entry): ui.Node
             table.insert(parts, node)
         end
     end
-    return ui.col(HOVER, parts)
+    return ui.col(HOVER, { fill = env.surface }, parts)
 end
 
 function M.render(v: View, env: Env): ui.Node
@@ -598,7 +595,7 @@ function M.render(v: View, env: Env): ui.Node
         table.insert(rows, ui.box(EMPTY, { ui.text(I18n:T(if env.query ~= "" then "empty.filter" else "empty"), EMPTY_TEXT) }))
     end
 
-    local list = ui.col(SURFACE, { role = "group", label = I18n:T("inbox") }, {
+    local list = ui.col(SURFACE, { role = "group", label = I18n:T("inbox"), fill = env.surface }, {
         ui.frame(LIST, rows),
         ui.divider(),
         ui.row(SEARCH, {

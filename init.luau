@@ -681,6 +681,7 @@ return plugin.defineWindow(function(ctx)
             return v:Memo("inbox", version, function()
                 return view.render(v, {
                     I18n = I18n,
+                    surface = if Theme:IsDark() then "surface-1" else "bg-base",
                     sections = sections,
                     routed = ids,
                     now = System:Now(),
