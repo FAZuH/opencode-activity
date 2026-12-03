@@ -1,20 +1,18 @@
 # Opencode Activity
 
 An inbox for [OpenCode (Rune)](https://opencode.ai). A button opens a centered dialog with your
-sessions, so you can see what needs you and answer it without leaving the tab you're in. It sits at the end
-of the titlebar in the **Top tabs** layout and at the foot of the sidebar in side tabs and Inbox;
-**⌘L** opens the inbox anywhere.
+sessions, so you can see what needs you and answer it without leaving the tab you're in. The button
+is a native widget in the session header, next to the context and panel widgets; **⌘L** opens the
+inbox anywhere.
 
 ## Where the button sits
 
-The button is a normal Rune titlebar item, so Rune places it for the active layout:
+The trigger is a `session.header` slot, so Rune places it with the header's other widgets at the
+trailing end of the session header, before the usage numbers. It shows an inbox icon and the number
+of sessions that need you. In a narrow header it stays compact. The dialog is centered by the host.
 
-- **Top tabs**: a pill at the trailing end of the titlebar.
-- **Side tabs and Inbox**: a pill at the foot of the sidebar.
-- **Narrow windows**: Rune keeps titlebar items in the titlebar, whatever the layout.
-
-In every layout, **⌘L** opens and closes the inbox as a centered dialog. Run **Show or hide the
-inbox button** from the command palette to hide the pill; the shortcut keeps working.
+**⌘L** opens and closes the inbox in every layout. Run **Show or hide the inbox button** from the
+command palette to hide the widget; the shortcut keeps working.
 
 ## What it shows
 
@@ -114,9 +112,10 @@ any change to its files.
 
 | File | What it does |
 | --- | --- |
-| `init.luau` | Services, server reads (read marks, pending questions and permissions, live sessions), replies, the titlebar button, ⌘L, keyboard |
-| `model.luau` | Sorts sessions into Catch up, Working and Recent |
-| `view.luau` | The dialog, search results and reply view |
-| `reply.luau` | Builds a question's answer as Rune's dock does |
+| `init.js` | Services, server reads (read marks, pending questions and permissions, live sessions), replies, the header widget, ⌘L, keyboard |
+| `model.js` | Sorts sessions into Catch up, Working and Recent |
+| `view.js` | The dialog, search results and reply view |
+| `reply.js` | Builds a question's answer as Rune's dock does |
+| `init.luau`, `model.luau`, `view.luau`, `reply.luau` | The same plugin for older Luau-based Rune builds |
 | `locales/en.json` | Strings |
 | `icons/` | The inbox and spinner icons |
