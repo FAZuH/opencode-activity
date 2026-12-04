@@ -100,6 +100,11 @@ module.exports = plugin.defineWindow((ctx) => {
     // Requests answered from here, by id, with when: a read that began before the answer landed
     // still lists them, and mustn't put them back.
     const replied = {};
+    // Project logos from each connected server, keyed by server and project id. A project with no
+    // custom icon has no entry, so its rows keep the folder initial.
+    const projectIcons = {};
+    const projectsRead = {};
+    let iconsVersion = 0;
     let digest = "";
     let replyingKey = null;
     function replying() {
@@ -185,9 +190,68 @@ module.exports = plugin.defineWindow((ctx) => {
     // What the app's own server adds: each session's read mark and run start, and what each
     // blocked session waits for.
 
-    async function get(path) {
-        const res = await Server.RequestAsync("GET", "local:" + path);
+    async function getOn(path, server) {
+        const res =
+            server && server !== "local"
+                ? await Server.RequestAsync("GET", path, undefined, { server })
+                : await Server.RequestAsync("GET", "local:" + path);
         return res && res.ok ? res.json : null;
+    }
+
+    async function get(path) {
+        return getOn(path, "local");
+    }
+
+    // The sidebar's project logo, when the server has one: a custom override wins over a URL.
+    async function readProjects(server) {
+        if (projectsRead[server]) {
+            return;
+        }
+        projectsRead[server] = true;
+        try {
+            const projects = await getOn("/api/project", server);
+            if (!Array.isArray(projects)) {
+                return;
+            }
+            let added = false;
+            for (const p of projects) {
+                if (!p || typeof p !== "object" || typeof p.id !== "string") {
+                    continue;
+                }
+                const icon = p.icon && typeof p.icon === "object" ? p.icon : null;
+                const src = icon ? (str(icon.override) ?? str(icon.url)) : null;
+                const key = model.iconKey(server, p.id);
+                if (src && key && projectIcons[key] !== src) {
+                    projectIcons[key] = src;
+                    added = true;
+                }
+                // Sessions can be in any folder of a project, with or without a project id.
+                if (src && typeof p.canonical === "string" && p.canonical) {
+                    const dir = model.dirKey(server, p.canonical);
+                    if (projectIcons[dir] !== src) {
+                        projectIcons[dir] = src;
+                        added = true;
+                    }
+                }
+            }
+            if (added) {
+                iconsVersion++;
+                changed.Fire();
+            }
+        } catch {
+            // One server's missing project list leaves the rest of the inbox alone.
+        }
+    }
+
+    // Which servers the sessions on screen come from.
+    function sessionServers() {
+        const ids = new Set();
+        for (const group of [sections.needs, sections.working, sections.recent]) {
+            for (const e of group) {
+                ids.add(e.session.serverId);
+            }
+        }
+        return [...ids];
     }
 
     function location(directory) {
@@ -282,6 +346,11 @@ module.exports = plugin.defineWindow((ctx) => {
         extra.reads = reads;
         extra.live = { ids, at, complete: json.data.length < READ_LIMIT, cutoff: cutoff === Infinity ? 0 : cutoff };
         recompute();
+
+        // Project logos are read once per server, not on every burst of session events.
+        for (const server of sessionServers()) {
+            await readProjects(server);
+        }
 
         // Up a session's parents to its family's root.
         function rootOf(id) {
@@ -467,31 +536,31 @@ module.exports = plugin.defineWindow((ctx) => {
         return filter.Text().toLowerCase().replace(/^\s+/, "");
     }
 
-    // The rows the filter leaves, in order.
+    // The rows the filter leaves, in order. Recent is capped as it is in the view.
     function visible() {
         const q = query();
         const out = [];
-        for (const group of [sections.needs, sections.working, sections.recent]) {
-            for (const e of group) {
+        function add(entries, limit) {
+            let n = 0;
+            for (const e of entries) {
                 if (model.matches(e, q)) {
                     out.push(e);
+                    n++;
+                    if (limit && n >= limit) {
+                        break;
+                    }
                 }
             }
         }
+        add(sections.needs, 0);
+        add(sections.working, 0);
+        add(sections.recent, model.RECENT_LIMIT);
         return out;
     }
 
     // The first card the filter leaves, for Enter.
     function first() {
-        const q = query();
-        for (const group of [sections.needs, sections.working, sections.recent]) {
-            for (const e of group) {
-                if (model.matches(e, q)) {
-                    return e;
-                }
-            }
-        }
-        return null;
+        return visible()[0] ?? null;
     }
 
     filter.Changed.Connect(() => {
@@ -750,11 +819,12 @@ module.exports = plugin.defineWindow((ctx) => {
             const entry = replying();
             const narrow = Layout.Narrow();
             const q = query();
-            const version = `${changed.Version()}:${current ? current.id : ""}:${q}:${narrow}:${Theme.Current().id}:${Theme.IsDark()}:${I18n.Locale().id}`;
+            const version = `${changed.Version()}:${iconsVersion}:${current ? current.id : ""}:${q}:${narrow}:${Theme.Current().id}:${Theme.IsDark()}:${I18n.Locale().id}`;
             return v.Memo("inbox", version, () =>
                 view.render(v, {
                     I18n,
                     sections,
+                    projectIcons,
                     now: System.Now(),
                     query: q,
                     search: filter,

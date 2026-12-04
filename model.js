@@ -1,3 +1,6 @@
+// How many Recent rows the inbox draws. Older sessions are still reachable by search.
+const RECENT_LIMIT = 50;
+
 // The Inbox's groups, from the sessions the app holds: every root session of every connected
 // server, sorted by what it needs from you. It mirrors the built-in Inbox layout's rules
 // (`session/inbox/model.rs`) as far as the plugin API reaches: a permission or a question
@@ -8,6 +11,16 @@
 
 function uid(server, id) {
     return `${server}\0${id}`;
+}
+
+// A project's icon, keyed by the server it belongs to and the project's id.
+function iconKey(server, project) {
+    return project ? `${server}\0${project}` : null;
+}
+
+// A project's icon found by the directory it owns.
+function dirKey(server, directory) {
+    return iconKey(server, "dir:" + directory);
 }
 
 function empty() {
@@ -177,4 +190,4 @@ function matches(e, query) {
     return true;
 }
 
-module.exports = { empty, emptyExtra, sections, digest, folder, matches };
+module.exports = { empty, emptyExtra, sections, digest, folder, matches, iconKey, dirKey, RECENT_LIMIT };

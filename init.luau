@@ -106,6 +106,11 @@ return plugin.defineWindow(function(ctx)
     -- Requests answered from here, by id, with when: a read that began before the answer landed
     -- still lists them, and mustn't put them back.
     local replied: { [string]: number } = {}
+    -- Project logos from each connected server, keyed by server and project id. A project with no
+    -- custom icon has no entry, so its rows keep the folder initial.
+    local projectIcons: { [string]: string } = {}
+    local projectsRead: { [string]: boolean } = {}
+    local iconsVersion = 0
     local digest = ""
     local replyingKey: string? = nil
     local function replying(): model.Entry?
@@ -188,9 +193,73 @@ return plugin.defineWindow(function(ctx)
     -- What the app's own server adds: each session's read mark and run start, and what each
     -- blocked session waits for.
 
-    local function get(path: string): any?
-        local res = Server:RequestAsync("GET", "local:" .. path)
+    local function getOn(path: string, server: string?): any?
+        local res = if server == nil or server == "local"
+            then Server:RequestAsync("GET", "local:" .. path)
+            else Server:RequestAsync("GET", path, nil, { server = server })
         return if res.ok then res.json else nil
+    end
+
+    local function get(path: string): any?
+        return getOn(path, "local")
+    end
+
+    -- The sidebar's project logo, when the server has one: a custom override wins over a URL.
+    local function readProjects(server: string)
+        if projectsRead[server] then
+            return
+        end
+        projectsRead[server] = true
+        local ok, projects = pcall(function()
+            return getOn("/api/project", server)
+        end)
+        if not ok or type(projects) ~= "table" then
+            return
+        end
+        local added = false
+        for _, p in projects do
+            if type(p) == "table" then
+                local id = str(p.id)
+                if id then
+                    local icon = if type(p.icon) == "table" then p.icon else nil
+                    local src = if icon then str(icon.override) or str(icon.url) else nil
+                    local key = model.iconKey(server, id)
+                    if src and key and projectIcons[key] ~= src then
+                        projectIcons[key] = src :: string
+                        added = true
+                    end
+                    -- Sessions can be in any folder of a project, with or without a project id.
+                    local canonical = str(p.canonical)
+                    if src and canonical then
+                        local dir = model.dirKey(server, canonical)
+                        if projectIcons[dir] ~= src then
+                            projectIcons[dir] = src :: string
+                            added = true
+                        end
+                    end
+                end
+            end
+        end
+        if added then
+            iconsVersion += 1
+            changed:Fire()
+        end
+    end
+
+    -- Which servers the sessions on screen come from.
+    local function sessionServers(): { string }
+        local ids: { string } = {}
+        local seen: { [string]: boolean } = {}
+        for _, group in { sections.needs, sections.working, sections.recent } do
+            for _, e in group do
+                local sid = e.session.serverId
+                if not seen[sid] then
+                    seen[sid] = true
+                    table.insert(ids, sid)
+                end
+            end
+        end
+        return ids
     end
 
     local function location(directory: string): string
@@ -282,6 +351,11 @@ return plugin.defineWindow(function(ctx)
         extra.reads = reads
         extra.live = { ids = ids, at = at, complete = #json.data < READ_LIMIT, cutoff = if cutoff == math.huge then 0 else cutoff }
         recompute()
+
+        -- Project logos are read once per server, not on every burst of session events.
+        for _, server in sessionServers() do
+            readProjects(server)
+        end
 
         -- Up a session's parents to its family's root.
         local function rootOf(id: string): string
@@ -463,31 +537,32 @@ return plugin.defineWindow(function(ctx)
         return (string.gsub(text, "^%s+", ""))
     end
 
-    -- The rows the filter leaves, in order.
+    -- The rows the filter leaves, in order. Recent is capped as it is in the view.
     local function visible(): { model.Entry }
         local q = query()
         local out: { model.Entry } = {}
-        for _, group in { sections.needs, sections.working, sections.recent } do
-            for _, e in group do
+        local function add(entries: { model.Entry }, limit: number)
+            local n = 0
+            for _, e in entries do
                 if model.matches(e, q) then
                     table.insert(out, e)
+                    n += 1
+                    if limit > 0 and n >= limit then
+                        break
+                    end
                 end
             end
         end
+        add(sections.needs, 0)
+        add(sections.working, 0)
+        add(sections.recent, model.RECENT_LIMIT)
         return out
     end
 
     -- The first card the filter leaves, for Enter.
     local function first(): model.Entry?
-        local q = query()
-        for _, group in { sections.needs, sections.working, sections.recent } do
-            for _, e in group do
-                if model.matches(e, q) then
-                    return e
-                end
-            end
-        end
-        return nil
+        local rows = visible()
+        return rows[1]
     end
 
     filter.Changed:Connect(function()
@@ -745,11 +820,12 @@ return plugin.defineWindow(function(ctx)
             local entry = replying()
             local narrow = Layout:Narrow()
             local q = query()
-            local version = `{changed:Version()}:{current and current.id or ""}:{q}:{narrow}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
+            local version = `{changed:Version()}:{iconsVersion}:{current and current.id or ""}:{q}:{narrow}:{Theme:Current().id}:{Theme:IsDark()}:{I18n:Locale().id}`
             return v:Memo("inbox", version, function()
                 return view.render(v, {
                     I18n = I18n,
                     sections = sections,
+                    projectIcons = projectIcons,
                     now = System:Now(),
                     query = q,
                     search = filter,

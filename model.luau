@@ -82,8 +82,23 @@ export type Sections = {
 
 local M = {}
 
+-- How many Recent rows the inbox draws. Older sessions are still reachable by search.
+M.RECENT_LIMIT = 50
+
 local function uid(server: string, id: string): string
     return `{server}\0{id}`
+end
+
+-- A project's icon, keyed by the server it belongs to and the project's id.
+function M.iconKey(server: string, project: string?): string?
+    if project == nil or project == "" then
+        return nil
+    end
+    return `{server}\0{project}`
+end
+
+function M.dirKey(server: string, directory: string): string
+    return M.iconKey(server, "dir:" .. directory) :: string
 end
 
 function M.empty(): Sections

@@ -56,6 +56,8 @@ const TITLE = Object.freeze({ size: 13, lineHeight: 18, color: "text-chrome", no
 const LINE = Object.freeze({ size: 13, lineHeight: 18, color: "text-faint", noWrap: true, truncate: true, shrink: true, minW: 0, dir: "auto" });
 const AGE = Object.freeze({ size: 11, lineHeight: 16, color: "text-muted", tabular: true, noWrap: true });
 const AVATAR_COLORS = ["avatar-orange", "avatar-yellow", "avatar-cyan", "avatar-green", "avatar-red", "avatar-pink", "avatar-blue", "avatar-purple"];
+// A project's logo in place of its folder initial, cropped to the same 16 pt tile.
+const PROJECT_ICON = Object.freeze({ w: 16, h: 16, radius: 4, fit: "cover", placeholder: "surface-2" });
 // A Catch up row's age after a 6 pt dot (the accent, or the danger red for a run that failed),
 // and a working row's time after the spinner.
 const AGE_DOT = Object.freeze({ gap: 6, align: "center" });
@@ -194,6 +196,34 @@ function folderMark(folder) {
     ]);
 }
 
+// The project's logo: the session's project id first, then the closest project directory above it.
+function projectSrc(env, e) {
+    const server = e.session.serverId;
+    const key = model.iconKey(server, e.session.projectId);
+    if (key && env.projectIcons[key]) {
+        return env.projectIcons[key];
+    }
+    let dir = e.session.directory;
+    while (dir) {
+        const src = env.projectIcons[model.dirKey(server, dir)];
+        if (src) {
+            return src;
+        }
+        const parent = dir.replace(/\/+$/, "").replace(/\/[^/]*$/, "");
+        if (parent === dir || parent === "") {
+            break;
+        }
+        dir = parent;
+    }
+    return null;
+}
+
+function projectMark(env, e) {
+    const src = projectSrc(env, e);
+    const letter = folderMark(model.folder(e.session.directory));
+    return src ? ui.image({ ...PROJECT_ICON, src }, letter) : letter;
+}
+
 function card(v, env, e, active) {
     const s = e.session;
     const I18n = env.I18n;
@@ -206,7 +236,7 @@ function card(v, env, e, active) {
     const wordBox = { grow: 1, shrink: true, minW: 0 };
     const kids = [
         ui.box(LIT),
-        folderMark(model.folder(s.directory)),
+        projectMark(env, e),
         env.narrow ? ui.col(wordBox, words) : ui.row(wordBox, { gap: 6, align: "center" }, words),
     ];
     if (e.status === "working") {
@@ -554,22 +584,28 @@ function render(v, env) {
     const rows = [];
     let highlightFirst = env.search.Focused();
 
-    function group(id, title, entries) {
+    // limit is 0 for every row; Recent draws only its newest slice. count hides the
+    // section's number where the drawn rows are fewer than the matches.
+    function group(id, title, entries, limit, count) {
         const shown = entries.filter((e) => model.matches(e, env.query));
         if (shown.length === 0) {
             return;
         }
-        const after = ui.text(String(shown.length), GROUP_TEXT);
-        rows.push(ui.row(GROUP, { key: `group-${id}` }, [ui.text(title, GROUP_TEXT), after]));
-        for (const e of shown) {
-            rows.push(card(v, env, e, highlightFirst));
+        const header = [ui.text(title, GROUP_TEXT)];
+        if (count) {
+            header.push(ui.text(String(shown.length), GROUP_TEXT));
+        }
+        rows.push(ui.row(GROUP, { key: `group-${id}` }, header));
+        const drawn = limit ? Math.min(shown.length, limit) : shown.length;
+        for (let i = 0; i < drawn; i++) {
+            rows.push(card(v, env, shown[i], highlightFirst));
             highlightFirst = false;
         }
     }
 
-    group("catchup", I18n.T("section.catchup"), sec.needs);
-    group("working", I18n.T("section.working"), sec.working);
-    group("recent", I18n.T("section.recent"), sec.recent);
+    group("catchup", I18n.T("section.catchup"), sec.needs, 0, true);
+    group("working", I18n.T("section.working"), sec.working, 0, true);
+    group("recent", I18n.T("section.recent"), sec.recent, model.RECENT_LIMIT, false);
     if (rows.length === 0) {
         rows.push(ui.box(EMPTY, [ui.text(I18n.T(env.query !== "" ? "search.empty" : "empty"), EMPTY_TEXT)]));
     }

@@ -8,6 +8,8 @@ local reply = require("./reply")
 export type Env = {
     I18n: I18nService,
     sections: model.Sections,
+    -- The sidebar's project logos, keyed by server and project id.
+    projectIcons: { [string]: string },
     now: number,
     query: string,
     search: Editor,
@@ -91,6 +93,8 @@ local TITLE = table.freeze({ size = 13, lineHeight = 18, color = "text-chrome", 
 local LINE = table.freeze({ size = 13, lineHeight = 18, color = "text-faint", noWrap = true, truncate = true, shrink = true, minW = 0, dir = "auto" } :: UiTextProps)
 local AGE = table.freeze({ size = 11, lineHeight = 16, color = "text-muted", tabular = true, noWrap = true } :: UiTextProps)
 local AVATAR_COLORS: { Color } = { "avatar-orange", "avatar-yellow", "avatar-cyan", "avatar-green", "avatar-red", "avatar-pink", "avatar-blue", "avatar-purple" }
+-- A project's logo in place of its folder initial, cropped to the same 16 pt tile.
+local PROJECT_ICON = table.freeze({ w = 16, h = 16, radius = 4, fit = "cover", placeholder = "surface-2" } :: UiImageProps)
 -- A Catch up row's age after a 6 pt dot (the accent, or the danger red for a run that failed),
 -- and a working row's time after the spinner.
 local AGE_DOT = table.freeze({ gap = 6, align = "center" } :: UiBoxProps)
@@ -240,6 +244,38 @@ local function folderMark(folder: string): ui.Node
     })
 end
 
+-- The project's logo: the session's project id first, then the closest project directory above it.
+local function projectSrc(env: Env, e: model.Entry): string?
+    local server = e.session.serverId
+    local key = model.iconKey(server, e.session.projectId)
+    local src = if key then env.projectIcons[key] else nil
+    if src then
+        return src
+    end
+    local dir = e.session.directory
+    while dir ~= "" do
+        src = env.projectIcons[model.dirKey(server, dir)]
+        if src then
+            return src
+        end
+        local parent = string.match(dir, "^(.*)/[^/]+/?$")
+        if parent == nil or parent == dir then
+            break
+        end
+        dir = parent
+    end
+    return nil
+end
+
+local function projectMark(env: Env, e: model.Entry): ui.Node
+    local src = projectSrc(env, e)
+    local letter = folderMark(model.folder(e.session.directory))
+    if src == nil then
+        return letter
+    end
+    return ui.image(with(PROJECT_ICON, { src = src }), letter)
+end
+
 local function card(v: View, env: Env, e: model.Entry, active: boolean): ui.Node
     local s = e.session
     local I18n = env.I18n
@@ -252,7 +288,7 @@ local function card(v: View, env: Env, e: model.Entry, active: boolean): ui.Node
     local wordBox = { grow = 1, shrink = true, minW = 0 }
     local kids: { ui.Node } = {
         ui.box(LIT),
-        folderMark(model.folder(s.directory)),
+        projectMark(env, e),
         if env.narrow then ui.col(wordBox, words) else ui.row(wordBox, { gap = 6, align = "center" }, words),
     }
     if e.status == "working" then
@@ -566,7 +602,9 @@ function M.render(v: View, env: Env): ui.Node
     local rows: { ui.Node } = {}
     local highlightFirst = env.search:Focused()
 
-    local function group(id: string, title: string, entries: { model.Entry })
+    -- limit is nil for every row; Recent draws only its newest slice. count hides the
+    -- section's number where the drawn rows are fewer than the matches.
+    local function group(id: string, title: string, entries: { model.Entry }, limit: number?, count: boolean)
         local shown: { model.Entry } = {}
         for _, e in entries do
             if model.matches(e, env.query) then
@@ -576,17 +614,21 @@ function M.render(v: View, env: Env): ui.Node
         if #shown == 0 then
             return
         end
-        local after = ui.text(tostring(#shown), GROUP_TEXT)
-        table.insert(rows, ui.row(GROUP, { key = `group-{id}` }, { ui.text(title, GROUP_TEXT), after }))
-        for _, e in shown do
-            table.insert(rows, card(v, env, e, highlightFirst))
+        local header: { ui.Node } = { ui.text(title, GROUP_TEXT) }
+        if count then
+            table.insert(header, ui.text(tostring(#shown), GROUP_TEXT))
+        end
+        table.insert(rows, ui.row(GROUP, { key = `group-{id}` }, header))
+        local drawn = if limit and limit > 0 then math.min(#shown, limit) else #shown
+        for i = 1, drawn do
+            table.insert(rows, card(v, env, shown[i], highlightFirst))
             highlightFirst = false
         end
     end
 
-    group("catchup", I18n:T("section.catchup"), sec.needs)
-    group("working", I18n:T("section.working"), sec.working)
-    group("recent", I18n:T("section.recent"), sec.recent)
+    group("catchup", I18n:T("section.catchup"), sec.needs, nil, true)
+    group("working", I18n:T("section.working"), sec.working, nil, true)
+    group("recent", I18n:T("section.recent"), sec.recent, model.RECENT_LIMIT, false)
     if #rows == 0 then
         table.insert(rows, ui.box(EMPTY, { ui.text(I18n:T(if env.query ~= "" then "search.empty" else "empty"), EMPTY_TEXT) }))
     end

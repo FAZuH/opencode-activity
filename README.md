@@ -21,7 +21,8 @@ command palette to hide the widget; the shortcut keeps working.
   for a failed run. The inbox icon gets a dot while anything needs catching up, and the button's
   label shows how many sessions are waiting and working.
 - **Working**: running sessions, with a spinner and how long the run has gone.
-- **Recent**: everything else, newest first.
+- **Recent**: the newest 50 sessions, newest first. Search finds older ones; the count is hidden.
+- Each row shows its project's logo from the sidebar when the project has one, and a folder initial otherwise.
 - **Search** at the top narrows the list as you type.
 
 Archived and deleted sessions never show.
