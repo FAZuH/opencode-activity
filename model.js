@@ -141,24 +141,31 @@ function sections(list, extra) {
     }
 
     // Ties break on the id, so rows never trade places between renders.
-    function older(a, b) {
+    // Array.sort needs a number: true coerces to 1, which reverses the order.
+    function byOlder(a, b) {
         if (a.since !== b.since) {
-            return a.since < b.since;
+            return a.since - b.since;
         }
-        return a.session.id < b.session.id;
+        return a.session.id < b.session.id ? -1 : a.session.id > b.session.id ? 1 : 0;
+    }
+    function byNewer(a, b) {
+        if (a.since !== b.since) {
+            return b.since - a.since;
+        }
+        return a.session.id > b.session.id ? -1 : a.session.id < b.session.id ? 1 : 0;
     }
     // Catch up: what's blocked, the longest waiting first, then what's unread, newest first.
-    out.needs.sort(older);
-    unseen.sort((a, b) => older(b, a));
+    out.needs.sort(byOlder);
+    unseen.sort(byNewer);
     for (const e of unseen) {
         out.needs.push(e);
     }
     out.unread = unseen.length;
     // Working: in the order runs started, so a busy session's stream of updates doesn't
     // reshuffle the group.
-    out.working.sort(older);
+    out.working.sort(byOlder);
     // Recent: newest first.
-    settled.sort((a, b) => older(b, a));
+    settled.sort(byNewer);
     out.recent = settled;
     return out;
 }
