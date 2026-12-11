@@ -139,3 +139,21 @@ test("an unknown session keeps its folder initial", () => {
     const srcs = collect(tree, (node) => node.kind === "image").map((node) => props(node).src);
     assert.deepEqual(srcs, ["data:quartz", "data:line-icon"], "no row borrows the parent folder's logo");
 });
+
+test("settings page row reflects the hidden flag and writes through onChange", () => {
+    const writes = [];
+    const env = {
+        I18n: { T: (key) => key },
+        hidden: true,
+        setHidden: (hide) => writes.push(hide),
+    };
+    const tree = view.settings({ Handler: (run) => run }, env);
+    const row = collect(tree, (node) => node.kind === "settingsRow")[0];
+    assert.ok(row, "the settings row renders");
+    assert.equal(props(row).id, "inbox-hide-button");
+    const toggle = collect(tree, (node) => node.kind === "switch")[0];
+    assert.ok(toggle, "the hide switch renders");
+    assert.equal(props(toggle).checked, true);
+    props(toggle).onChange({ checked: false });
+    assert.deepEqual(writes, [false]);
+});

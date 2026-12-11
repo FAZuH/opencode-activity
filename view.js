@@ -635,4 +635,21 @@ function render(v, env) {
     ]);
 }
 
-module.exports = { key, render };
+// The Settings page body: one row for the header button's visibility, bound by init.js to the
+// buttonHidden store, the same store the palette command toggles.
+function settings(v, env) {
+    return ui.col({ w: "full", gap: 16 }, [
+        ui.settingsList({ title: env.I18n.T("settings.section") }, [
+            ui.settingsRow(
+                { id: "inbox-hide-button", title: env.I18n.T("settings.hideButton"), description: env.I18n.T("settings.hideButton.description") },
+                ui.switch({
+                    checked: env.hidden === true,
+                    label: env.I18n.T("settings.hideButton"),
+                    onChange: (event) => env.setHidden(event.checked === true),
+                })
+            ),
+        ]),
+    ]);
+}
+
+module.exports = { key, render, settings };

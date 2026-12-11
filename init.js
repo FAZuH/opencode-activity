@@ -888,6 +888,21 @@ module.exports = plugin.defineWindow((ctx) => {
         },
     });
 
+    // The header button's visibility also lives on the native Settings page, bound to the same
+    // store as the palette command above, so both surfaces stay in sync through its Changed signal.
+    ctx.AddSettingsPage({
+        id: "inbox-pill",
+        icon: "inbox",
+        title: I18n.T("settings.title"),
+        description: I18n.T("settings.description"),
+        entries: [
+            { id: "inbox-hide-button", title: I18n.T("settings.hideButton"), description: I18n.T("settings.hideButton.description"), keywords: "header button widget hide show inbox" },
+        ],
+        render: (v) => v.Memo("settings", `${buttonHidden.Version()}:${I18n.Locale().id}`, () =>
+            view.settings(v, { I18n, hidden: buttonHidden.Get(), setHidden: (hide) => buttonHidden.Set(hide) })
+        ),
+    });
+
     // The trigger is a native session-header button, so it sits with the context usage and the
     // panel controls at the header's trailing end. The host's own styling makes it match those
     // widgets; it draws nothing while a dialog is open or the user hid it from the palette.

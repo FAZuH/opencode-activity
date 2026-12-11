@@ -45,5 +45,10 @@
   "command.button.description": "The inbox widget in the session header. ⌘L still opens the inbox.",
   "button.hidden": "Inbox button hidden",
   "button.hidden.description": "⌘L still opens the inbox. Run “Show or hide the inbox button” to bring it back.",
-  "button.shown": "Inbox button shown"
+  "button.shown": "Inbox button shown",
+  "settings.title": "Inbox",
+  "settings.description": "Whether the session header shows the inbox button.",
+  "settings.section": "General",
+  "settings.hideButton": "Hide header button",
+  "settings.hideButton.description": "Hide the inbox button in the session header. ⌘L still opens the inbox."
 }
