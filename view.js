@@ -197,17 +197,20 @@ function folderMark(folder) {
 }
 
 // The project's logo: the session's project id first, then the closest project directory above it.
+// A known project with no logo (an empty entry) settles it: the directory above may be another
+// project (a parent folder such as ~/Projects with its own logo), and that logo is not this
+// session's, so the walk stops at the first known project root either way.
 function projectSrc(env, e) {
     const server = e.session.serverId;
     const key = model.iconKey(server, e.session.projectId);
-    if (key && env.projectIcons[key]) {
-        return env.projectIcons[key];
+    if (key && key in env.projectIcons) {
+        return env.projectIcons[key] || null;
     }
     let dir = e.session.directory;
     while (dir) {
-        const src = env.projectIcons[model.dirKey(server, dir)];
-        if (src) {
-            return src;
+        const dirId = model.dirKey(server, dir);
+        if (dirId in env.projectIcons) {
+            return env.projectIcons[dirId] || null;
         }
         const parent = dir.replace(/\/+$/, "").replace(/\/[^/]*$/, "");
         if (parent === dir || parent === "") {
