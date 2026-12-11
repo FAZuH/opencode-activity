@@ -106,8 +106,9 @@ return plugin.defineWindow(function(ctx)
     -- Requests answered from here, by id, with when: a read that began before the answer landed
     -- still lists them, and mustn't put them back.
     local replied: { [string]: number } = {}
-    -- Project logos from each connected server, keyed by server and project id. A project with no
-    -- custom icon has no entry, so its rows keep the folder initial.
+    -- Project logos from each connected server, keyed by server and project id or canonical directory.
+    -- A project with no custom icon has an empty entry: it marks a known project root, so the view
+    -- stops there instead of borrowing a parent folder's logo, and its rows keep the folder initial.
     local projectIcons: { [string]: string } = {}
     local projectsRead: { [string]: boolean } = {}
     local iconsVersion = 0
@@ -223,19 +224,28 @@ return plugin.defineWindow(function(ctx)
                 if id then
                     local icon = if type(p.icon) == "table" then p.icon else nil
                     local src = if icon then str(icon.override) or str(icon.url) else nil
-                    local key = model.iconKey(server, id)
-                    if src and key and projectIcons[key] ~= src then
-                        projectIcons[key] = src :: string
-                        added = true
-                    end
-                    -- Sessions can be in any folder of a project, with or without a project id.
-                    local canonical = str(p.canonical)
-                    if src and canonical then
-                        local dir = model.dirKey(server, canonical)
-                        if projectIcons[dir] ~= src then
-                            projectIcons[dir] = src :: string
+                    -- Every project is registered, with its logo or an empty entry when it has none: the
+                    -- empty entry is what stops the view's directory walk at this project's root.
+                    local function put(key: string?)
+                        if key == nil then
+                            return
+                        end
+                        local cur = projectIcons[key]
+                        if src then
+                            if cur ~= src then
+                                projectIcons[key] = src :: string
+                                added = true
+                            end
+                        elseif cur == nil then
+                            projectIcons[key] = ""
                             added = true
                         end
+                    end
+                    put(model.iconKey(server, id))
+                    -- Sessions can be in any folder of a project, with or without a project id.
+                    local canonical = str(p.canonical)
+                    if canonical then
+                        put(model.dirKey(server, canonical))
                     end
                 end
             end

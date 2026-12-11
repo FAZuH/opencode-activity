@@ -100,8 +100,9 @@ module.exports = plugin.defineWindow((ctx) => {
     // Requests answered from here, by id, with when: a read that began before the answer landed
     // still lists them, and mustn't put them back.
     const replied = {};
-    // Project logos from each connected server, keyed by server and project id. A project with no
-    // custom icon has no entry, so its rows keep the folder initial.
+    // Project logos from each connected server, keyed by server and project id or canonical directory.
+    // A project with no custom icon has an empty entry: it marks a known project root, so the view
+    // stops there instead of borrowing a parent folder's logo, and its rows keep the folder initial.
     const projectIcons = {};
     const projectsRead = {};
     let iconsVersion = 0;
@@ -220,18 +221,27 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
                 const icon = p.icon && typeof p.icon === "object" ? p.icon : null;
                 const src = icon ? (str(icon.override) ?? str(icon.url)) : null;
-                const key = model.iconKey(server, p.id);
-                if (src && key && projectIcons[key] !== src) {
-                    projectIcons[key] = src;
-                    added = true;
-                }
-                // Sessions can be in any folder of a project, with or without a project id.
-                if (src && typeof p.canonical === "string" && p.canonical) {
-                    const dir = model.dirKey(server, p.canonical);
-                    if (projectIcons[dir] !== src) {
-                        projectIcons[dir] = src;
+                // Every project is registered, with its logo or an empty entry when it has none: the
+                // empty entry is what stops the view's directory walk at this project's root.
+                function put(key) {
+                    if (!key) {
+                        return;
+                    }
+                    const cur = projectIcons[key];
+                    if (src) {
+                        if (cur !== src) {
+                            projectIcons[key] = src;
+                            added = true;
+                        }
+                    } else if (cur === undefined) {
+                        projectIcons[key] = "";
                         added = true;
                     }
+                }
+                put(model.iconKey(server, p.id));
+                // Sessions can be in any folder of a project, with or without a project id.
+                if (typeof p.canonical === "string" && p.canonical) {
+                    put(model.dirKey(server, p.canonical));
                 }
             }
             if (added) {

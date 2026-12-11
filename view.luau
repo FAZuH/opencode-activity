@@ -245,18 +245,22 @@ local function folderMark(folder: string): ui.Node
 end
 
 -- The project's logo: the session's project id first, then the closest project directory above it.
+-- A known project with no logo (an empty entry) settles it: the directory above may be another
+-- project (a parent folder such as ~/Projects with its own logo), and that logo is not this
+-- session's, so the walk stops at the first known project root either way.
 local function projectSrc(env: Env, e: model.Entry): string?
     local server = e.session.serverId
     local key = model.iconKey(server, e.session.projectId)
-    local src = if key then env.projectIcons[key] else nil
-    if src then
-        return src
+    if key and env.projectIcons[key] ~= nil then
+        local src = env.projectIcons[key]
+        return if src ~= "" then src else nil
     end
     local dir = e.session.directory
     while dir ~= "" do
-        src = env.projectIcons[model.dirKey(server, dir)]
-        if src then
-            return src
+        local dirId = model.dirKey(server, dir)
+        if env.projectIcons[dirId] ~= nil then
+            local src = env.projectIcons[dirId]
+            return if src ~= "" then src else nil
         end
         local parent = string.match(dir, "^(.*)/[^/]+/?$")
         if parent == nil or parent == dir then
